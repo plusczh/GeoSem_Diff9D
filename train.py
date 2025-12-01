@@ -82,9 +82,11 @@ if __name__ == "__main__":
 
     # Get model
     logger.info("=> creating model ...")
+    text_condition_cfg = cfg.get("text_condition", None)
+
     if cfg.model_arch == "diffusion":
         from model.rgb_diffusion_pose import DIFFUSION, SupervisedLoss
-        model = DIFFUSION()
+        model = DIFFUSION(text_condition_cfg=text_condition_cfg)
     else:
         raise Exception('architecture {} not supported yet'.format(cfg.model_arch))
 
@@ -145,7 +147,8 @@ if __name__ == "__main__":
             num_img_per_epoch=cfg.num_mini_batch_per_epoch*cfg.train_dataloader.syn_bs,
             use_fill_miss = cfg.train_dataloader.use_fill_miss,
             use_composed_img = cfg.train_dataloader.use_composed_img,
-            per_obj=cfg.train_dataloader.per_obj)
+            per_obj=cfg.train_dataloader.per_obj,
+            text_cfg=text_condition_cfg)
         syn_dataloader = torch.utils.data.DataLoader(
             syn_dataset,
             batch_size=cfg.train_dataloader.syn_bs,
@@ -166,7 +169,8 @@ if __name__ == "__main__":
             num_img_per_epoch=cfg.num_mini_batch_per_epoch*cfg.train_dataloader.real_bs,
             use_fill_miss = cfg.train_dataloader.use_fill_miss,
             use_composed_img = cfg.train_dataloader.use_composed_img,
-            per_obj=cfg.train_dataloader.per_obj)
+            per_obj=cfg.train_dataloader.per_obj,
+            text_cfg=text_condition_cfg)
         real_dataloader = torch.utils.data.DataLoader(
             real_dataset,
             batch_size=cfg.train_dataloader.real_bs,

@@ -63,3 +63,14 @@ rd_seed: 1
 
 per_val: 10  # do the evaluation per per_val epochs 
 per_write: 10  # write down the info per per_write iterations
+
+text_condition:
+  enable: False
+  clip_model: ViT-H-14
+  pretrained: laion2b_s32b_b79k
+  embedding_dim: 1024
+  prompt_language: en
+  prompt_overrides: ""
+  default_prompt: "an unknown tabletop object"
+  dropout_prob: 0.1
+  device: cuda

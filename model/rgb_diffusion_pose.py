@@ -47,8 +47,16 @@ def pose_forward_diffusion(delta_s, gt_s, delta_t, gt_t, delta_R, gt_R, diffusio
     return diff_s, diff_t, diff_R
 
     
+def _get_cfg_value(cfg, key, default=None):
+    if cfg is None:
+        return default
+    if isinstance(cfg, dict):
+        return cfg.get(key, default)
+    return getattr(cfg, key, default)
+
+
 class DIFFUSION(nn.Module):
-    def __init__(self):
+    def __init__(self, text_condition_cfg=None):
         super(DIFFUSION, self).__init__()
         self.rgb_cam_extractor = models.resnet18(weights = torchvision.models.ResNet18_Weights.DEFAULT)
         self.rgb_cam_extractor.fc = nn.Identity()
@@ -100,6 +108,34 @@ class DIFFUSION(nn.Module):
         self.pose_R_decoder = pose_R_decoder()
 
         self.max_step_size = 1000
+        self.text_condition_cfg = text_condition_cfg
+        self.use_text_condition = False
+        self.text_embed_dim = None
+        self.text_proj = None
+        self.text_to_rgb = None
+        self.text_to_pts = None
+        if text_condition_cfg is not None and _get_cfg_value(text_condition_cfg, "enable", False):
+            self.use_text_condition = True
+            self.text_embed_dim = _get_cfg_value(text_condition_cfg, "embedding_dim", 1024)
+            self.text_proj = nn.Sequential(
+                nn.LayerNorm(self.text_embed_dim),
+                nn.Linear(self.text_embed_dim, 512),
+                nn.ReLU(inplace=True),
+                nn.Linear(512, 512),
+            )
+            self.text_to_rgb = nn.Sequential(
+                nn.Linear(512, 512),
+                nn.ReLU(inplace=True),
+                nn.Linear(512, 512),
+            )
+            self.text_to_pts = nn.Sequential(
+                nn.Linear(512, 512),
+                nn.ReLU(inplace=True),
+                nn.Linear(512, 512),
+            )
+            self.register_buffer("text_zero", torch.zeros(1, self.text_embed_dim), persistent=False)
+        else:
+            self.register_buffer("text_zero", torch.zeros(1, 1), persistent=False)
 
     def forward(self, inputs):
         end_points = {}
@@ -122,6 +158,9 @@ class DIFFUSION(nn.Module):
 
         rgb_global = rgb_global2.squeeze(1)   # (B,512)
         pts_global = pts_global2.squeeze(1)   # (B,512)
+
+        if self.use_text_condition:
+            rgb_global, pts_global = self._inject_text_condition(rgb_global, pts_global, inputs)
 
         del rgb_global0, rgb_global1, rgb_global2, pts_global0, pts_global1, pts_global2
 
@@ -269,6 +308,23 @@ class DIFFUSION(nn.Module):
             # end_points['pred_rotation'] = Ortho6d2Mat(sample_R[:, :3].contiguous(), sample_R[:, 3:].contiguous()).view(-1,3,3) # bs*3*3
 
         return end_points
+
+    def _inject_text_condition(self, rgb_global, pts_global, inputs):
+        text_emb = inputs.get('text_emb', None)
+        if text_emb is None:
+            text_emb = self.text_zero
+        if text_emb.dim() == 1:
+            text_emb = text_emb.unsqueeze(0)
+        text_emb = text_emb.to(rgb_global.device).float()
+        if text_emb.shape[0] != rgb_global.shape[0]:
+            if text_emb.shape[0] == 1:
+                text_emb = text_emb.expand(rgb_global.shape[0], -1)
+            else:
+                raise ValueError("text_emb batch dimension mismatch with rgb_global")
+        text_feat = self.text_proj(text_emb)
+        rgb_global = rgb_global + self.text_to_rgb(text_feat)
+        pts_global = pts_global + self.text_to_pts(text_feat)
+        return rgb_global, pts_global
 
 
 class SupervisedLoss(nn.Module):

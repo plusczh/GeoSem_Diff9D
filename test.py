@@ -32,12 +32,16 @@ def get_parser():
                         help="path to config file")
     parser.add_argument("--test_epoch",
                         type=int,
-                        default=600,
+                        default=800,
                         help="test epoch")
     parser.add_argument('--mask_label', action='store_true', default=False,
                         help='whether having mask labels of real data')
     parser.add_argument('--only_eval', action='store_true', default=False,
                         help='whether directly evaluating the results')
+    parser.add_argument('--text_prompt_file', type=str, default=None,
+                        help='optional JSON mapping category names to prompts')
+    parser.add_argument('--text_prompt_language', type=str, default=None,
+                        help='override prompt language for CLIP text conditioning')
     args_cfg = parser.parse_args()
     return args_cfg
 
@@ -60,6 +64,11 @@ def init():
     cfg.test_epoch = args.test_epoch
     cfg.mask_label = args.mask_label
     cfg.only_eval = args.only_eval
+    if hasattr(cfg, "text_condition"):
+        if args.text_prompt_file is not None:
+            cfg.text_condition.prompt_overrides = args.text_prompt_file
+        if args.text_prompt_language is not None:
+            cfg.text_condition.prompt_language = args.text_prompt_language
 
     gorilla.utils.set_cuda_visible_devices(gpu_ids = cfg.gpus)
     logger = get_logger(level_print=logging.INFO, level_save=logging.WARNING, path_file=log_dir+"/test_epoch" + str(cfg.test_epoch)  + "_logger.log")
@@ -83,9 +92,10 @@ if __name__ == "__main__":
 
         # model
         logger.info("=> creating model ...")
+        text_condition_cfg = cfg.get("text_condition", None)
         if cfg.model_arch == "diffusion":
             from model.rgb_diffusion_pose import DIFFUSION
-            model = DIFFUSION()
+            model = DIFFUSION(text_condition_cfg=text_condition_cfg)
 
         if len(cfg.gpus)>1:
             model = torch.nn.DataParallel(model, range(len(cfg.gpus.split(","))))
@@ -98,7 +108,7 @@ if __name__ == "__main__":
         # data loader
 
         TestingDataset = TestDataset
-        dataset = TestingDataset(cfg.test, BASE_DIR)
+        dataset = TestingDataset(cfg.test, BASE_DIR, text_cfg=text_condition_cfg)
         # TestingCAMERADataset = TestCAMERADataset
         # dataset = TestingCAMERADataset(cfg.test, BASE_DIR)
 

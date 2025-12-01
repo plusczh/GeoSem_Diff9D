@@ -15,9 +15,13 @@ import copy
 from data_utils import load_depth, load_composed_depth, get_bbox, fill_missing, get_bbox_from_mask
 
 from common_utils import write_obj
+from utils.text_prompt import create_prompt_bank, _cfg_get
+
+CANONICAL_CATEGORIES = ['bottle', 'bowl', 'camera', 'can', 'laptop', 'mug']
 
 class TrainingDataset(Dataset):
-    def __init__(self, config, data_dir, data_type='real', num_img_per_epoch=-1, use_fill_miss=True, use_composed_img=True, per_obj=''):
+    def __init__(self, config, data_dir, data_type='real', num_img_per_epoch=-1,
+                 use_fill_miss=True, use_composed_img=True, per_obj='', text_cfg=None):
         self.config = config
         self.data_dir = data_dir
         self.data_type = data_type
@@ -43,7 +47,7 @@ class TrainingDataset(Dataset):
 
         img_list = [os.path.join(img_path.split('/')[0], line.rstrip('\n'))
                         for line in open(os.path.join(self.data_dir, img_path))]
-        self.cat_names = ['bottle', 'bowl', 'camera', 'can', 'laptop', 'mug']
+        self.cat_names = list(CANONICAL_CATEGORIES)
         self.cat_name2id = {'bottle': 1, 'bowl': 2, 'camera': 3, 'can': 4, 'laptop': 5, 'mug': 6}
         self.id2cat_name_CAMERA = {'1': '02876657',
                                    '2': '02880940',
@@ -106,7 +110,27 @@ class TrainingDataset(Dataset):
                                                                   std=[0.229, 0.224, 0.225])])
 
         print('{} images found.'.format(len(self.img_list)))
-        print('{} models loaded.'.format(len(self.models))) 
+        print('{} models loaded.'.format(len(self.models)))
+
+        self.text_cfg = text_cfg
+        self.text_prompt_bank = None
+        self.text_dropout_prob = 0.0
+        self._init_text_prompts(apply_dropout=True)
+
+    def _init_text_prompts(self, apply_dropout):
+        if self.text_cfg is None:
+            return
+        try:
+            prompt_bank = create_prompt_bank(self.cat_names, self.text_cfg, base_dir=self.data_dir)
+        except (ImportError, FileNotFoundError) as exc:
+            print(f"[TextPrompt] {exc}")
+            prompt_bank = None
+        self.text_prompt_bank = prompt_bank
+        if prompt_bank is not None:
+            dropout_prob = _cfg_get(self.text_cfg, "dropout_prob", 0.0) if apply_dropout else 0.0
+            self.text_dropout_prob = dropout_prob
+        else:
+            self.text_dropout_prob = 0.0
 
     def __len__(self):
         if self.num_img_per_epoch == -1:
@@ -241,6 +265,11 @@ class TrainingDataset(Dataset):
         ret_dict['rgb'] = torch.FloatTensor(rgb)
         ret_dict['choose'] = torch.IntTensor(choose).long()
         ret_dict['category_label'] = torch.IntTensor([cat_id]).long()
+        if self.text_prompt_bank is not None:
+            text_emb = self.text_prompt_bank.get(self.cat_names[cat_id]).clone()
+            if self.text_dropout_prob > 0 and np.random.rand() < self.text_dropout_prob:
+                text_emb = self.text_prompt_bank.dropout_embedding().clone()
+            ret_dict['text_emb'] = text_emb.float()
 
         if self.data_type == 'syn' or self.data_type == 'real_withLabel':
             model = self.models[gts['model_list'][idx]].astype(np.float32)
@@ -305,7 +334,7 @@ class TrainingDataset(Dataset):
 
 
 class TestDataset():
-    def __init__(self, config, data_dir):
+    def __init__(self, config, data_dir, text_cfg=None):
         self.data_dir = data_dir
         model_path = 'obj_models/real_test.pkl'
 
@@ -328,6 +357,7 @@ class TestDataset():
         self.transform = transforms.Compose([transforms.ToTensor(),
                                              transforms.Normalize(mean=[0.485, 0.456, 0.406],
                                                                   std=[0.229, 0.224, 0.225])])
+        self.cat_names = list(CANONICAL_CATEGORIES)
         self.class_name_map = {1: 'bottle_',
                                2: 'bowl_',
                                3: 'camera_',
@@ -337,6 +367,15 @@ class TestDataset():
         self.models = {}
         with open(os.path.join(self.data_dir, 'data', model_path), 'rb') as f:
             self.models.update(cPickle.load(f))
+
+        self.text_cfg = text_cfg
+        self.text_prompt_bank = None
+        if text_cfg is not None:
+            try:
+                self.text_prompt_bank = create_prompt_bank(self.cat_names, text_cfg, base_dir=self.data_dir)
+            except (ImportError, FileNotFoundError) as exc:
+                print(f"[TextPrompt] {exc}")
+                self.text_prompt_bank = None
 
     def __len__(self):
         return len(self.result_pkl_list)
@@ -405,6 +444,7 @@ class TestDataset():
         all_models = []
         all_cat_ids = []
         all_choose = []
+        all_text_embs = []
         flag_instance = torch.zeros(num_instance) == 1
 
         for j in range(num_instance):
@@ -461,6 +501,8 @@ class TestDataset():
                 all_models.append(torch.FloatTensor(model))
                 all_cat_ids.append(torch.IntTensor([cat_id]).long())
                 all_choose.append(torch.IntTensor(choose).long())
+                if self.text_prompt_bank is not None:
+                    all_text_embs.append(self.text_prompt_bank.get(self.cat_names[cat_id]).clone())
                 flag_instance[j] = 1
 
         ret_dict = {}
@@ -471,6 +513,8 @@ class TestDataset():
         ret_dict['choose'] = torch.stack(all_choose)
         ret_dict['model'] = torch.stack(all_models)
         ret_dict['category_label'] = torch.stack(all_cat_ids).squeeze(1)
+        if self.text_prompt_bank is not None and len(all_text_embs) > 0:
+            ret_dict['text_emb'] = torch.stack([emb.float() for emb in all_text_embs])
 
         ret_dict['gt_class_ids'] = torch.tensor(data['gt_class_ids'])
         ret_dict['gt_bboxes'] = torch.tensor(data['gt_bboxes'])
@@ -618,7 +662,7 @@ class TestDataset():
 
 
 class TestCAMERADataset():
-    def __init__(self, config, data_dir):
+    def __init__(self, config, data_dir, text_cfg=None):
         dataset='camera_val'
         self.dataset = dataset
         self.data_dir = data_dir
@@ -643,6 +687,15 @@ class TestCAMERADataset():
         else:
             self.intrinsics = [577.5, 577.5, 319.5, 239.5]
 
+        self.cat_names = list(CANONICAL_CATEGORIES)
+        self.text_cfg = text_cfg
+        self.text_prompt_bank = None
+        if text_cfg is not None:
+            try:
+                self.text_prompt_bank = create_prompt_bank(self.cat_names, text_cfg, base_dir=self.data_dir)
+            except (ImportError, FileNotFoundError) as exc:
+                print(f"[TextPrompt] {exc}")
+                self.text_prompt_bank = None
 
     def __len__(self):
         return len(self.result_pkl_list)
@@ -683,6 +736,7 @@ class TestCAMERADataset():
         all_pts = []
         all_cat_ids = []
         flag_instance = torch.zeros(num_instance) == 1
+        all_text_embs = []
 
         for j in range(num_instance):
             inst_mask = 255 * pred_mask[:, :, j].astype('uint8')
@@ -722,6 +776,8 @@ class TestCAMERADataset():
                 all_pts.append(torch.FloatTensor(instance_pts))
                 all_rgb.append(torch.FloatTensor(instance_rgb))
                 all_cat_ids.append(torch.IntTensor([cat_id]).long())
+                if self.text_prompt_bank is not None:
+                    all_text_embs.append(self.text_prompt_bank.get(self.cat_names[cat_id]).clone())
                 
                 flag_instance[j] = 1
 
@@ -749,5 +805,7 @@ class TestCAMERADataset():
             ret_dict['pred_class_ids'] = torch.tensor(pred_data['pred_class_ids'])[flag_instance==1]
             ret_dict['pred_bboxes'] = torch.tensor(pred_data['pred_bboxes'])[flag_instance==1]
             ret_dict['pred_scores'] = torch.tensor(pred_data['pred_scores'])[flag_instance==1]
+            if self.text_prompt_bank is not None and len(all_text_embs) > 0:
+                ret_dict['text_emb'] = torch.stack([emb.float() for emb in all_text_embs])
 
         return ret_dict

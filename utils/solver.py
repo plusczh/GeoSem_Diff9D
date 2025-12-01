@@ -267,6 +267,13 @@ class Solver(gorilla.solver.BaseSolver):
                 'gt_s': torch.cat([syn_data['size_label'], real_data['size_label']], dim=0),
                 'qo': torch.cat([syn_data['qo'], real_data['qo']], dim=0),
             }
+            if 'text_emb' in syn_data or 'text_emb' in real_data:
+                text_list = []
+                if 'text_emb' in syn_data:
+                    text_list.append(syn_data['text_emb'])
+                if 'text_emb' in real_data:
+                    text_list.append(real_data['text_emb'])
+                data['text_emb'] = torch.cat(text_list, dim=0)
             end_points = self.model(data)
 
             for key in end_points:
@@ -302,6 +309,8 @@ class Solver(gorilla.solver.BaseSolver):
                 'gt_s': syn_data['size_label'],
                 'qo': syn_data['qo'],
             }
+            if 'text_emb' in syn_data:
+                data['text_emb'] = syn_data['text_emb']
             end_points = self.model(data)
 
             for key in end_points:
@@ -334,6 +343,8 @@ class Solver(gorilla.solver.BaseSolver):
                 'gt_s': real_data['size_label'],
                 'qo': real_data['qo'],
             }
+            if 'text_emb' in real_data:
+                data['text_emb'] = real_data['text_emb']
             end_points = self.model(data)
 
             for key in end_points:
@@ -452,6 +463,8 @@ def test_func(model, dataloder, save_path):
                     # 'choose': data['choose'][0].cuda(),
                     'category_label': data['category_label'][0].cuda(),
                 }
+                if 'text_emb' in data:
+                    inputs['text_emb'] = data['text_emb'][0].cuda()
                 end_points = model(inputs)
                 # start_time1 = time.time()
                 # end_points = model(inputs)
