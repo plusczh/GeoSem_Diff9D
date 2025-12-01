@@ -72,7 +72,7 @@ def create_depther(cfg, backbone_model, backbone_size, head_type):
     return depther
 
 
-BACKBONE_SIZE = "base" # in ("small", "base", "large" or "giant")
+BACKBONE_SIZE = "large" # in ("small", "base", "large" or "giant")
 
 
 backbone_archs = {
@@ -84,7 +84,7 @@ backbone_archs = {
 backbone_arch = backbone_archs[BACKBONE_SIZE]
 backbone_name = f"dinov2_{backbone_arch}"
 
-backbone_model = torch.hub.load(repo_or_dir="/home/yhh/.cache/torch/hub/facebookresearch_dinov2_main", model=backbone_name, source='local')
+backbone_model = torch.hub.load(repo_or_dir="/root/.cache/torch/hub/facebookresearch_dinov2_main", model=backbone_name, source='local')
 # backbone_model = torch.hub.load(repo_or_dir="facebookresearch/dinov2", model=backbone_name)
 backbone_model.eval()
 backbone_model.cuda()
@@ -126,15 +126,35 @@ model.cuda()
 
 
 
-img_list = [os.path.join('train'.split('/')[0], line.rstrip('\n'))
-                for line in open(os.path.join('/mnt/HDD4/train', 'train_list.txt'))]
+# Get base directory (parent of tools/)
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+train_list_path = os.path.join(BASE_DIR, 'data', 'Real', 'train_list_all.txt')
 
-for img in img_list:
-    number = img.split('/')[-1]    
-# image = load_image_from_url(EXAMPLE_IMAGE_URL)
-    img_path = os.path.join('/mnt/HDD4/train',img.split('/')[0],img.split('/')[1],'rgb',img.split('/')[2]+'.png')
+img_list = [line.rstrip('\n') for line in open(train_list_path)]
 
-    image = Image.open(img_path) 
+print(f"Found {len(img_list)} training images to process\n")
+
+for idx, img in enumerate(img_list):
+    # img format: train/scene_X/0000
+    # Real file path: data/Real/train/scene_X/0000_color.png
+    parts = img.split('/')  # ['train', 'scene_X', '0000']
+    scene = parts[1]  # scene_X
+    number = parts[2]  # 0000
+    
+    img_path = os.path.join(BASE_DIR, 'data', 'Real', 'train', scene, number + '_color.png')
+    depth_save_path = os.path.join(BASE_DIR, 'data', 'Real', 'train', scene, number + '_dinov2_depth.npy')
+    
+    # Skip if already processed
+    if os.path.exists(depth_save_path):
+        print(f"[{idx+1}/{len(img_list)}] Skip (already exists): {scene}/{number}")
+        continue
+    
+    if not os.path.exists(img_path):
+        print(f"[{idx+1}/{len(img_list)}] Error: File not found: {img_path}")
+        continue
+    
+    print(f"[{idx+1}/{len(img_list)}] Processing: {scene}/{number}")
+    image = Image.open(img_path).convert('RGB') 
 
     def make_depth_transform() -> transforms.Compose:
         return transforms.Compose([
@@ -161,16 +181,9 @@ for img in img_list:
         # end = time.time()
         # print(end-start)
 
-    depth_image = render_depth(result.squeeze().cpu())
-    save_path = os.path.join('/mnt/HDD4/yh_hoisdf/HO3D_v2',img.split('/')[0],img.split('/')[1],'dino_depth',img.split('/')[2]+'.png')
+    # Save depth as .npy file
+    np.save(depth_save_path, result.cpu().numpy())
+    print(f"  ✓ Saved: {number}_dinov2_depth.npy")
 
-    if not os.path.exists(os.path.join('/mnt/HDD4/train,img.split('/')[0],img.split('/')[1],'dino_depth')):
-        os.makedirs(os.path.join('/mnt/HDD4/train',img.split('/')[0],img.split('/')[1],'dino_depth'))
-
-
-    depth_image.save(save_path)
-    
-    depth_path = os.path.join('/mnt/HDD4/train',img.split('/')[0],img.split('/')[1],'dino_depth',img.split('/')[2]+'.npy')
-
-    np.save(depth_path,result.cpu())
+print(f"\n✅ Depth generation completed!")
 

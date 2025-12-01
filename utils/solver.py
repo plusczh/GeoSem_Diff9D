@@ -74,18 +74,39 @@ class Solver(gorilla.solver.BaseSolver):
             self.logger.warning(write_info)
             self.epoch += 1
     
-    # sys + real
     def train(self):
         mode = 'train'
         self.model.train()
         end = time.time()
 
-        self.dataloaders["syn"].dataset.reset()
-        self.dataloaders["real"].dataset.reset()
+        # 根据 data_mode 选择训练模式
+        has_syn = self.dataloaders["syn"] is not None
+        has_real = self.dataloaders["real"] is not None
 
-        i=0
+        if has_syn:
+            self.dataloaders["syn"].dataset.reset()
+        if has_real:
+            self.dataloaders["real"].dataset.reset()
 
-        for syn_data, real_data in zip(self.dataloaders["syn"], self.dataloaders["real"]):
+        i = 0
+
+        # 根据可用的 dataloader 选择迭代方式
+        if has_syn and has_real:
+            # Camera+Real 模式：同时使用两种数据
+            data_iterator = zip(self.dataloaders["syn"], self.dataloaders["real"])
+            primary_loader = self.dataloaders["syn"]
+        elif has_syn:
+            # Camera 模式：只使用合成数据
+            data_iterator = ((syn_data, None) for syn_data in self.dataloaders["syn"])
+            primary_loader = self.dataloaders["syn"]
+        elif has_real:
+            # Real 模式：只使用真实数据
+            data_iterator = ((None, real_data) for real_data in self.dataloaders["real"])
+            primary_loader = self.dataloaders["real"]
+        else:
+            raise ValueError("No dataloader available for training!")
+
+        for syn_data, real_data in data_iterator:
             data_time = time.time()-end
 
             if self.lr_scheduler is not None:
@@ -114,7 +135,7 @@ class Solver(gorilla.solver.BaseSolver):
                 # ipdb.set_trace()
                 self.log_buffer.average(self.per_write)
                 prefix = '[{}/{}][{}/{}][{}] Train - '.format(
-                    self.epoch, self.cfg.max_epoch, i, len(self.dataloaders["syn"]), self.iter)
+                    self.epoch, self.cfg.max_epoch, i, len(primary_loader), self.iter)
                 write_info = self.get_logger_info(
                     prefix, dict_info=self.log_buffer._output)
                 self.logger.info(write_info)
@@ -211,52 +232,118 @@ class Solver(gorilla.solver.BaseSolver):
 
 
 
-    # # sys + real
     def step(self, syn_data, real_data, mode):
         torch.cuda.synchronize()
-        b1 = syn_data['rgb'].size(0)
-        b2 = real_data['rgb'].size(0)
+        
+        has_syn = syn_data is not None
+        has_real = real_data is not None
 
-        for key in syn_data:
-            syn_data[key] = syn_data[key].cuda()
-        for key in real_data:
-            real_data[key] = real_data[key].cuda()
+        if has_syn and has_real:
+            # Camera+Real 模式
+            b1 = syn_data['rgb'].size(0)
+            b2 = real_data['rgb'].size(0)
 
-        data = {
-            'rgb': torch.cat([syn_data['rgb'], real_data['rgb']], dim=0),
-            # 'rgb1': torch.cat([syn_data['rgb1'], real_data['rgb1']], dim=0),
-            'pts': torch.cat([syn_data['pts'], real_data['pts']], dim=0),
-            'choose': torch.cat([syn_data['choose'], real_data['choose']], dim=0),
-            'category_label': torch.cat([syn_data['category_label'], real_data['category_label']], dim=0),
-            'model':  torch.cat([syn_data['model'], real_data['model']], dim=0),
-            'sym_info': torch.cat([syn_data['sym_info'], real_data['sym_info']], dim=0),
-            'gt_R': torch.cat([syn_data['rotation_label'], real_data['rotation_label']], dim=0),
-            'gt_t': torch.cat([syn_data['translation_label'], real_data['translation_label']], dim=0),
-            'gt_s': torch.cat([syn_data['size_label'], real_data['size_label']], dim=0),
-            'qo': torch.cat([syn_data['qo'], real_data['qo']], dim=0),
-        }
-        end_points = self.model(data)
+            for key in syn_data:
+                syn_data[key] = syn_data[key].cuda()
+            for key in real_data:
+                real_data[key] = real_data[key].cuda()
 
-        for key in end_points:
-            syn_data[key] = end_points[key][0:b1]
-            real_data[key] = end_points[key][b1:]
+            data = {
+                'rgb': torch.cat([syn_data['rgb'], real_data['rgb']], dim=0),
+                'pts': torch.cat([syn_data['pts'], real_data['pts']], dim=0),
+                'choose': torch.cat([syn_data['choose'], real_data['choose']], dim=0),
+                'category_label': torch.cat([syn_data['category_label'], real_data['category_label']], dim=0),
+                'model':  torch.cat([syn_data['model'], real_data['model']], dim=0),
+                'sym_info': torch.cat([syn_data['sym_info'], real_data['sym_info']], dim=0),
+                'gt_R': torch.cat([syn_data['rotation_label'], real_data['rotation_label']], dim=0),
+                'gt_t': torch.cat([syn_data['translation_label'], real_data['translation_label']], dim=0),
+                'gt_s': torch.cat([syn_data['size_label'], real_data['size_label']], dim=0),
+                'qo': torch.cat([syn_data['qo'], real_data['qo']], dim=0),
+            }
+            end_points = self.model(data)
 
-        loss_syn = self.loss['syn'](syn_data) 
-        loss_real = self.loss['real'](real_data)
-        loss_all = (loss_syn * b1 + loss_real * b2) / (b1+b2)
+            for key in end_points:
+                syn_data[key] = end_points[key][0:b1]
+                real_data[key] = end_points[key][b1:]
 
+            loss_syn = self.loss['syn'](syn_data) 
+            loss_real = self.loss['real'](real_data)
+            loss_all = (loss_syn * b1 + loss_real * b2) / (b1+b2)
 
-        dict_info = {
-            'loss_all': float(loss_all.item()),
-            'loss_syn': float(loss_syn.item()),
-            'loss_real': float(loss_real.item())
-        }
+            dict_info = {
+                'loss_all': float(loss_all.item()),
+                'loss_syn': float(loss_syn.item()),
+                'loss_real': float(loss_real.item())
+            }
+
+        elif has_syn:
+            # Camera 模式：只使用合成数据
+            b1 = syn_data['rgb'].size(0)
+
+            for key in syn_data:
+                syn_data[key] = syn_data[key].cuda()
+
+            data = {
+                'rgb': syn_data['rgb'],
+                'pts': syn_data['pts'],
+                'choose': syn_data['choose'],
+                'category_label': syn_data['category_label'],
+                'model': syn_data['model'],
+                'sym_info': syn_data['sym_info'],
+                'gt_R': syn_data['rotation_label'],
+                'gt_t': syn_data['translation_label'],
+                'gt_s': syn_data['size_label'],
+                'qo': syn_data['qo'],
+            }
+            end_points = self.model(data)
+
+            for key in end_points:
+                syn_data[key] = end_points[key]
+
+            loss_syn = self.loss['syn'](syn_data)
+            loss_all = loss_syn
+
+            dict_info = {
+                'loss_all': float(loss_all.item()),
+                'loss_syn': float(loss_syn.item()),
+            }
+
+        elif has_real:
+            # Real 模式：只使用真实数据
+            b2 = real_data['rgb'].size(0)
+
+            for key in real_data:
+                real_data[key] = real_data[key].cuda()
+
+            data = {
+                'rgb': real_data['rgb'],
+                'pts': real_data['pts'],
+                'choose': real_data['choose'],
+                'category_label': real_data['category_label'],
+                'model': real_data['model'],
+                'sym_info': real_data['sym_info'],
+                'gt_R': real_data['rotation_label'],
+                'gt_t': real_data['translation_label'],
+                'gt_s': real_data['size_label'],
+                'qo': real_data['qo'],
+            }
+            end_points = self.model(data)
+
+            for key in end_points:
+                real_data[key] = end_points[key]
+
+            loss_real = self.loss['real'](real_data)
+            loss_all = loss_real
+
+            dict_info = {
+                'loss_all': float(loss_all.item()),
+                'loss_real': float(loss_real.item()),
+            }
+        else:
+            raise ValueError("No data available for training step!")
 
         if mode == 'train':
             dict_info['lr'] = self.lr_scheduler.get_lr()[0]
-            # x = self.lr_scheduler.get_last_lr()
-            # x = x[0]
-            # dict_info['lr'] = x
 
         return loss_all, dict_info
 

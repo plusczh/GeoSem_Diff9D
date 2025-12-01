@@ -28,7 +28,7 @@ def get_parser():
                         help="gpu num")
     parser.add_argument("--config",
                         type=str,
-                        default="config1/rgb_diffusion_pose.yaml",
+                        default="config/rgb_diffusion_pose.yaml",
                         help="path to config file")
     parser.add_argument("--checkpoint_epoch",
                         type=int,

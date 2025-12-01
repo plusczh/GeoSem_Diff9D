@@ -54,7 +54,28 @@
 - NOCS CAMERA / Real（合成与真实）、Wild6D、官方提供的 segmentation results 与 obj_models。
 - 结构：`data/{CAMERA, Real, obj_models, gts, segmentation_results, ...}`，详见 `USAGE_GUIDE.md`。
 
-### 4.2 LVM 深度恢复
+### 4.2 列表与标注生成
+
+`data_processing.py` 负责：
+
+- 扫描 `data/Camera`、`data/Real` 目录，写出 `*_list_all.txt` 与过滤后的 `*_list.txt`，供 `TrainingDataset` 在 `reset()` 时重采样。
+- 为每帧生成 `_label.pkl`，其中包含 `class_ids`、`model_list`、`rotations`、`translations`、`scales` 等训练所需字段。
+- CAMERA 数据通过 `align_nocs_to_depth` 进行 Umeyama 对齐，Real 数据则使用 `cv2.solvePnP` 做姿态回归。
+
+```
+163:266:data_processing.py
+        depth = load_depth(img_full_path)
+        masks, coords, class_ids, instance_ids, model_list, bboxes, sizes = process_data(...)
+        scales, rotations, translations, ... = align_nocs_to_depth(...)
+        gts['rotations'] = rotations.astype(np.float32)
+        gts['translations'] = translations.astype(np.float32)
+        with open(img_full_path + '_label.pkl', 'wb') as f:
+            cPickle.dump(gts, f)
+```
+
+在正式训练前，务必保证上述列表与标注存在，否则 `provider/dataset.py` 会直接报错。
+
+### 4.3 LVM 深度恢复
 
 `tools/depth_recovery.py` 使用 DINOv2 + mmengine depther 以零样本方式生成 `.npy` 深度文件，后续数据集直接读取：
 

@@ -1,5 +1,6 @@
 model_arch: diffusion
 freeze_world_enhancer: False
+data_mode: Real  # 只使用 Real 数据训练，可选: "Camera", "Real", "Camera+Real"
 
 optimizer:
   name : Adam
@@ -20,7 +21,7 @@ bn:
   bnm_clip: 0.01
 
 max_epoch : 1000
-num_mini_batch_per_epoch: 2000
+num_mini_batch_per_epoch: 200
 
 num_category: 6
 num_prior: 1024
@@ -45,10 +46,10 @@ train_dataloader:
   # syn_bs: 48
   syn_bs: 24
   real_bs: 24
-  num_workers: 48
+  num_workers: 8
   shuffle: True
   drop_last: True
-  pin_memory: False
+  pin_memory: True
   use_fill_miss: True
   use_composed_img: False
   per_obj: ''
@@ -61,4 +62,4 @@ test:
 rd_seed: 1
 
 per_val: 10  # do the evaluation per per_val epochs 
-per_write: 50  # write down the info per per_write iterations
+per_write: 10  # write down the info per per_write iterations

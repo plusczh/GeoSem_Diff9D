@@ -99,13 +99,39 @@ MonoDiff9D/
 ├── ...
 ```
 
-### 2.4 数据预处理（可选）
+### 2.4 生成标注与数据列表（必选）
 
-如果需要使用 MonoDiff9D 生成的深度恢复数据，可以直接下载作者提供的 `real_test` 预处理数据：
+下载完 NOCS 数据后，需要先运行 `data_processing.py` 以创建 `*_list.txt` 及 `_label.pkl`，这些文件会在训练/评估时被 `provider/TrainingDataset` 直接读取。
+
+```bash
+cd /mnt/Member_dir/chenZhengHao/repo/poc/pose_9d/MonoDiff9D
+python data_processing.py
+```
+
+- 默认会遍历 `data/Real`（可自行取消脚本末尾的注释以处理 CAMERA）。
+- 输出包括 `data/Real/{train,test}_list_all.txt`、`*_list.txt` 以及每帧的 `*_label.pkl`（包含 class/pose/scale）。
+- 若你已自行生成这些文件，可跳过此步，但需确保路径与脚本保持一致。
+
+### 2.5 生成 DINOv2 深度图（必选）
+
+MonoDiff9D 训练会查找 `*_dinov2_depth.npy`。请使用提供的零样本深度脚本批量生成：
+
+```bash
+cd /mnt/Member_dir/chenZhengHao/repo/poc/pose_9d/MonoDiff9D
+python tools/depth_recovery.py
+```
+
+- 脚本默认读取 `data/Real/train_list_all.txt`，可根据需要修改 `train_list_path`。
+- 需要先安装 `dinov2`、`mmengine` 等依赖，并确保 GPU/显存充足（DINOv2-L 默认占用较大）。
+- 若目录中已存在对应的 `.npy`，脚本会自动跳过。
+
+### 2.6 数据预处理（可选）
+
+如果需要直接复用官方提供的深度恢复结果，可以下载作者预处理好的 `real_test` 数据：
 
 - [real_test (预处理版)](https://drive.google.com/drive/folders/1Vt2ejrx-qymPv0KOENEDdnOkXabmyF_U?usp=sharing)
 
-其他数据集的深度恢复可以使用 `tools/depth_recovery.py` 脚本生成。
+除此之外，其它数据集也可以使用 `tools/depth_recovery.py` 脚本生成所需的深度文件。
 
 ---
 
