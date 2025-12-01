@@ -1,0 +1,1 @@
+tensorboard --logdir=log1 --port=6006

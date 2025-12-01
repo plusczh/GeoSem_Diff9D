@@ -43,6 +43,13 @@ class Solver(gorilla.solver.BaseSolver):
 
         self.lr_scheduler = optim.lr_scheduler.CyclicLR(self.optimizer, base_lr=1e-6, max_lr=1e-4,
                                             step_size_up=cfg.max_epoch * cfg.num_mini_batch_per_epoch // 200, mode='triangular', cycle_momentum=False)
+        
+        # # 使用 CosineAnnealingWarmRestarts，学习率平滑衰减，避免周期性震荡
+        # total_steps = cfg.max_epoch * cfg.num_mini_batch_per_epoch
+        # self.lr_scheduler = optim.lr_scheduler.CosineAnnealingLR(
+        #     self.optimizer, T_max=total_steps, eta_min=1e-6
+        # )
+
 
         bnm_lmbd = lambda it: max(cfg.bn.bn_momentum*cfg.bn.bn_decay**(int(it / cfg.bn.decay_step)), cfg.bn.bnm_clip)
         self.bnm_scheduler = BNMomentumScheduler(self.model, bn_lambda=bnm_lmbd, last_epoch=self.iter)

@@ -1,6 +1,15 @@
 import os
 import sys
 import argparse
+
+# 在 import torch 之前解析 --gpus 参数并设置环境变量
+def _set_gpu_early():
+    for i, arg in enumerate(sys.argv):
+        if arg == '--gpus' and i + 1 < len(sys.argv):
+            os.environ['CUDA_VISIBLE_DEVICES'] = sys.argv[i + 1]
+            break
+_set_gpu_early()
+
 import logging
 import random
 import collections
@@ -55,7 +64,7 @@ def init():
 
     logger = get_logger(
         level_print=logging.INFO, level_save=logging.WARNING, path_file=log_dir+"/training_logger.log")
-    gorilla.utils.set_cuda_visible_devices(gpu_ids=cfg.gpus)
+    # GPU 已在 import torch 之前通过环境变量设置
 
     return logger, cfg
 
