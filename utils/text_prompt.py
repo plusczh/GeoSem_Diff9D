@@ -82,20 +82,40 @@ def _load_prompt_overrides(path: Optional[str]) -> Dict[str, str]:
     return {str(k): str(v) for k, v in overrides.items()}
 
 
-def _encode_prompts(prompts: Dict[str, str], text_cfg) -> Dict[str, torch.Tensor]:
+def _load_text_encoder(text_cfg, base_dir):
+    model_name = _cfg_get(text_cfg, "clip_model", "ViT-H-14")
+    pretrained = _cfg_get(text_cfg, "pretrained", "laion2b_s32b_b79k")
+    device = _cfg_get(text_cfg, "device", "cuda" if torch.cuda.is_available() else "cpu")
+    local_ckpt = _resolve_path(_cfg_get(text_cfg, "local_pretrained_path", None), base_dir)
+    local_ckpt = local_ckpt if local_ckpt and os.path.exists(local_ckpt) else None
+
+    if local_ckpt:
+        print(f"[TextPrompt] Loading local CLIP checkpoint from {local_ckpt}")
+        model = open_clip.create_model(model_name, pretrained=None)
+        state = torch.load(local_ckpt, map_location="cpu")
+        if isinstance(state, dict) and "state_dict" in state:
+            state = state["state_dict"]
+        missing, unexpected = model.load_state_dict(state, strict=False)
+        if missing:
+            print(f"[TextPrompt] Warning: missing keys when loading CLIP: {missing}")
+        if unexpected:
+            print(f"[TextPrompt] Warning: unexpected keys when loading CLIP: {unexpected}")
+        tokenizer = open_clip.get_tokenizer(model_name)
+    else:
+        model, _, _ = open_clip.create_model_and_transforms(model_name, pretrained=pretrained)
+        tokenizer = open_clip.get_tokenizer(model_name)
+    model = model.to(device)
+    model.eval()
+    return model, tokenizer, device
+
+
+def _encode_prompts(prompts: Dict[str, str], text_cfg, base_dir) -> Dict[str, torch.Tensor]:
     if open_clip is None:
         raise ImportError(
             "open_clip_torch is required for text prompts. "
             "Install via `pip install open_clip_torch`."
         )
-    model_name = _cfg_get(text_cfg, "clip_model", "ViT-H-14")
-    pretrained = _cfg_get(text_cfg, "pretrained", "laion2b_s32b_b79k")
-    device = _cfg_get(text_cfg, "device", "cuda" if torch.cuda.is_available() else "cpu")
-
-    model, _, _ = open_clip.create_model_and_transforms(model_name, pretrained=pretrained)
-    tokenizer = open_clip.get_tokenizer(model_name)
-    model = model.to(device)
-    model.eval()
+    model, tokenizer, device = _load_text_encoder(text_cfg, base_dir)
 
     prompt_items: List[str] = list(prompts.keys())
     tokenized = tokenizer(list(prompts.values()))
@@ -132,7 +152,7 @@ def create_prompt_bank(
     default_prompt = _cfg_get(text_cfg, "default_prompt", "an unknown tabletop object")
     prompt_map = {**prompts, "__default__": default_prompt}
 
-    embeddings = _encode_prompts(prompt_map, text_cfg)
+    embeddings = _encode_prompts(prompt_map, text_cfg, base_dir)
     default_embedding = embeddings.pop("__default__")
     normalized_embeddings = {
         _normalize_key(name): tensor.squeeze(0) for name, tensor in embeddings.items()
