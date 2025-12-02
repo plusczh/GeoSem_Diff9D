@@ -19,6 +19,53 @@ from utils.text_prompt import create_prompt_bank, _cfg_get
 
 CANONICAL_CATEGORIES = ['bottle', 'bowl', 'camera', 'can', 'laptop', 'mug']
 
+DEPTH_SUFFIX_MAP = {
+    "dinov2": "_dinov2_depth.npy",
+    "dinov2_large": "_dinov2_large_depth.npy",
+    "metric3d": "_metric3d_depth.npy",
+}
+
+
+def _depth_suffix_candidates(depth_type, prefer_large=False):
+    suffixes = []
+    primary = DEPTH_SUFFIX_MAP.get(depth_type)
+    if primary:
+        suffixes.append(primary)
+    if prefer_large:
+        if "_dinov2_large_depth.npy" not in suffixes:
+            suffixes.append("_dinov2_large_depth.npy")
+        if "_dinov2_depth.npy" not in suffixes:
+            suffixes.append("_dinov2_depth.npy")
+    for fallback in ("_dinov2_depth.npy", "_dinov2_large_depth.npy"):
+        if fallback not in suffixes:
+            suffixes.append(fallback)
+    return suffixes
+
+
+def load_depth_with_fallback(base_path, depth_type="dinov2", prefer_large=False):
+    for suffix in _depth_suffix_candidates(depth_type, prefer_large=prefer_large):
+        candidate = base_path + suffix
+        if os.path.exists(candidate):
+            return np.load(candidate)
+    raise FileNotFoundError(
+        f"Depth file not found for base path {base_path}. Checked suffixes: "
+        f"{_depth_suffix_candidates(depth_type, prefer_large)}"
+    )
+
+
+def _prepare_depth_array(depth):
+    depth = np.asarray(depth)
+    depth = np.squeeze(depth)
+    if depth.ndim != 2:
+        raise ValueError(f"Depth array must be 2D after squeeze; got shape {depth.shape}")
+    depth = np.nan_to_num(depth, nan=0.0, posinf=0.0, neginf=0.0)
+    if depth.dtype != np.float32:
+        depth = depth.astype(np.float32, copy=False)
+    if not depth.flags.c_contiguous:
+        depth = np.ascontiguousarray(depth)
+    return depth
+
+
 class TrainingDataset(Dataset):
     def __init__(self, config, data_dir, data_type='real', num_img_per_epoch=-1,
                  use_fill_miss=True, use_composed_img=True, per_obj='', text_cfg=None):
@@ -33,6 +80,7 @@ class TrainingDataset(Dataset):
 
         self.img_size = self.config.img_size
         self.sample_num = self.config.sample_num
+        self.depth_type = self.config.get("depth_type", "dinov2")
 
         if data_type == 'syn':
             img_path = 'CAMERA/train_list.txt'
@@ -190,9 +238,8 @@ class TrainingDataset(Dataset):
             # print("img_path:", img_path)
             depth = load_composed_depth(img_path) #flase
         else:
-            # depth = load_depth(img_path)
-            depth = np.load(img_path + '_dinov2_depth.npy')
-            depth = depth.squeeze(0).squeeze(0)
+            depth = load_depth_with_fallback(img_path, self.depth_type)
+            depth = _prepare_depth_array(depth)
         if depth is None:
             index = np.random.randint(self.__len__())
             return self.__getitem__(index)
@@ -376,6 +423,7 @@ class TestDataset():
             except (ImportError, FileNotFoundError) as exc:
                 print(f"[TextPrompt] {exc}")
                 self.text_prompt_bank = None
+        self.depth_type = config.get("depth_type", "dinov2")
 
     def __len__(self):
         return len(self.result_pkl_list)
@@ -426,8 +474,8 @@ class TestDataset():
 
         # pts
         cam_fx, cam_fy, cam_cx, cam_cy = self.intrinsics
-        depth = np.load(image_path + '_dinov2_large_depth.npy')
-        depth = depth.squeeze(0).squeeze(0)
+        depth = load_depth_with_fallback(image_path, self.depth_type, prefer_large=True)
+        depth = _prepare_depth_array(depth)
         depth = fill_missing(depth, 1, 1)
 
         xmap = self.xmap
@@ -696,6 +744,7 @@ class TestCAMERADataset():
             except (ImportError, FileNotFoundError) as exc:
                 print(f"[TextPrompt] {exc}")
                 self.text_prompt_bank = None
+        self.depth_type = config.get("depth_type", "dinov2")
 
     def __len__(self):
         return len(self.result_pkl_list)
@@ -716,11 +765,9 @@ class TestCAMERADataset():
         
         # pts
         cam_fx, cam_fy, cam_cx, cam_cy = self.intrinsics
-        if os.path.exists(image_path + '_dinov2_large_depth.npy'):
-            depth = np.load(image_path + '_dinov2_large_depth.npy')
-        else:
-            depth = np.load(image_path + '_dinov2_depth.npy')
-        depth = depth.squeeze(0).squeeze(0)
+        depth = load_depth_with_fallback(image_path, self.depth_type, prefer_large=True)
+        depth = _prepare_depth_array(depth)
+        depth = np.ascontiguousarray(depth).astype(np.float32, copy=False)
         if self.dataset == 'real_test':
             depth = fill_missing(depth, 1, 1)
 

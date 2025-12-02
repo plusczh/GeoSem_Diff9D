@@ -28,11 +28,11 @@ def get_parser():
                         help="gpu num")
     parser.add_argument("--config",
                         type=str,
-                        default="config/rgb_diffusion_pose.yaml",
+                        default="config/rgb_diffusion_pose1.yaml",
                         help="path to config file")
     parser.add_argument("--test_epoch",
                         type=int,
-                        default=800,
+                        default=900,
                         help="test epoch")
     parser.add_argument('--mask_label', action='store_true', default=False,
                         help='whether having mask labels of real data')

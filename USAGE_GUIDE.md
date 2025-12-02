@@ -112,9 +112,12 @@ python data_processing.py
 - 输出包括 `data/Real/{train,test}_list_all.txt`、`*_list.txt` 以及每帧的 `*_label.pkl`（包含 class/pose/scale）。
 - 若你已自行生成这些文件，可跳过此步，但需确保路径与脚本保持一致。
 
-### 2.5 生成 DINOv2 深度图（必选）
+### 2.5 生成深度图（必选，任选其中一种）
 
-MonoDiff9D 训练会查找 `*_dinov2_depth.npy`。请使用提供的零样本深度脚本批量生成：
+MonoDiff9D 支持两种深度先验：
+
+1. **DINOv2 相对深度**（默认）  
+   使用下列脚本批量生成 `*_dinov2_depth.npy`：
 
 ```bash
 cd /mnt/Member_dir/chenZhengHao/repo/poc/pose_9d/MonoDiff9D
@@ -124,6 +127,24 @@ python tools/depth_recovery.py
 - 脚本默认读取 `data/Real/train_list_all.txt`，可根据需要修改 `train_list_path`。
 - 需要先安装 `dinov2`、`mmengine` 等依赖，并确保 GPU/显存充足（DINOv2-L 默认占用较大）。
 - 若目录中已存在对应的 `.npy`，脚本会自动跳过。
+
+2. **Metric3D v2 度量深度（可选新方案）**  
+   若希望直接获得绝对尺度的深度，可运行新增脚本生成 `*_metric3d_depth.npy`：
+
+```bash
+cd /mnt/Member_dir/chenZhengHao/repo/poc/pose_9d/MonoDiff9D
+python tools/generate_metric3d_depth.py \
+  --list-file data/Real/train_list_all.txt \
+  --data-root data/Real \
+  --model metric3d_vit_large \
+  --suffix _metric3d_depth.npy
+```
+
+- 依赖 `third_party/Metric3D`，默认使用 PyTorch Hub 预训练的 ViT-Large 版本。
+- `--suffix` 保持与配置中的 `train_dataset.depth_type` 对应（例如 `metric3d`）。
+- 自动移除 padding 并将结果恢复到 480×640、再乘上 `fx/1000` 获得度量深度。
+
+完成深度生成后，可在 `config/rgb_diffusion_pose_clip.yaml` 中通过 `train_dataset.depth_type` / `test.depth_type` 在 `dinov2` 与 `metric3d` 之间切换，用于做对比实验。
 
 ### 2.6 数据预处理（可选）
 
