@@ -86,7 +86,8 @@ if __name__ == "__main__":
 
     if cfg.model_arch == "diffusion":
         from model.rgb_diffusion_pose import DIFFUSION, SupervisedLoss
-        model = DIFFUSION(text_condition_cfg=text_condition_cfg)
+        rgb_backbone_cfg = cfg.get("rgb_backbone", None)
+        model = DIFFUSION(text_condition_cfg=text_condition_cfg, rgb_backbone_cfg=rgb_backbone_cfg)
     else:
         raise Exception('architecture {} not supported yet'.format(cfg.model_arch))
 

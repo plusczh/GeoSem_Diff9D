@@ -1,0 +1,89 @@
+model_arch: diffusion
+rgb_backbone:
+  name: dinov3  # resnet18 | dinov2_* | dinov3
+  pretrained: True
+  pretrained_path: ""
+  local_repo: third_party/dinov3-main
+  hub_model: dinov3_vitl16
+  weights_path: checkpoints/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth
+  image_size: 224
+  feature_key: x_norm_clstoken
+  freeze: True
+freeze_world_enhancer: False
+data_mode: Real  # 只使用 Real 数据训练，可选: "Camera", "Real", "Camera+Real"
+
+optimizer:
+  name : Adam
+  lr   : 0.01  
+  betas: [0.5, 0.999]
+  eps  : 0.000001
+  weight_decay: 0
+
+lr_scheduler:
+  name: StepLR
+  step_size: 1
+  gamma: 0.5
+
+bn:
+  bn_momentum: 0.9
+  bn_decay: 0.5
+  decay_step: 4000
+  bnm_clip: 0.01
+
+max_epoch : 1000
+num_mini_batch_per_epoch: 200
+
+num_category: 6
+num_prior: 1024
+
+loss:
+  gamma1: 1.0
+  gamma2: 10
+
+train_dataset:
+  img_size: 192
+  sample_num: 1024
+  shift_range: 0.01
+  use_shape_aug: True
+  depth_type: metric3d  # options: dinov2 | dinov2_large | metric3d
+  aug_bb_pro: 0.3
+  aug_rt_pro: 0.3
+  aug_bc_pro: 0.0
+  aug_pc_pro: 0.0
+  aug_pc_r: 0.002 # change 2mm on pc
+  aug_nl_pro: 0.0
+
+train_dataloader:
+  # syn_bs: 48
+  syn_bs: 24
+  real_bs: 24
+  num_workers: 8
+  shuffle: True
+  drop_last: True
+  pin_memory: True
+  use_fill_miss: True
+  use_composed_img: False
+  per_obj: ''
+
+test:
+  img_size: 192
+  sample_num: 1024
+  depth_type: dinov2
+  test_path: 
+  
+rd_seed: 1
+
+per_val: 10  # do the evaluation per per_val epochs 
+per_write: 10  # write down the info per per_write iterations
+
+text_condition:
+  enable: True
+  clip_model: ViT-H-14
+  pretrained: laion2b_s32b_b79k
+  local_pretrained_path: /root/.cache/huggingface/hub/models--laion--CLIP-ViT-H-14-laion2B-s32B-b79K/snapshots/CLIP-ViT-H-14-laion2B-s32B-b79K//open_clip_pytorch_model.bin
+  embedding_dim: 1024
+  prompt_language: en
+  prompt_overrides: ""
+  default_prompt: "an unknown tabletop object"
+  dropout_prob: 0.1
+  device: cuda

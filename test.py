@@ -28,11 +28,11 @@ def get_parser():
                         help="gpu num")
     parser.add_argument("--config",
                         type=str,
-                        default="config/rgb_diffusion_pose1.yaml",
+                        default="config/rgb_diffusion_pose_clip_metric3d.yaml",
                         help="path to config file")
     parser.add_argument("--test_epoch",
                         type=int,
-                        default=900,
+                        default=60,
                         help="test epoch")
     parser.add_argument('--mask_label', action='store_true', default=False,
                         help='whether having mask labels of real data')
@@ -95,7 +95,8 @@ if __name__ == "__main__":
         text_condition_cfg = cfg.get("text_condition", None)
         if cfg.model_arch == "diffusion":
             from model.rgb_diffusion_pose import DIFFUSION
-            model = DIFFUSION(text_condition_cfg=text_condition_cfg)
+            rgb_backbone_cfg = cfg.get("rgb_backbone", None)
+            model = DIFFUSION(text_condition_cfg=text_condition_cfg, rgb_backbone_cfg=rgb_backbone_cfg)
 
         if len(cfg.gpus)>1:
             model = torch.nn.DataParallel(model, range(len(cfg.gpus.split(","))))

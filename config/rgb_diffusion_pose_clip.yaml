@@ -1,4 +1,14 @@
 model_arch: diffusion
+rgb_backbone:
+  name: resnet18  # resnet18 | dinov2_* | dinov3
+  pretrained: True
+  pretrained_path: ""
+  local_repo: checkpoints/hub/dinov3-main
+  hub_model: dinov3_vitl16
+  weights_path: ""
+  image_size: 224
+  feature_key: x_norm_clstoken
+  freeze: True
 freeze_world_enhancer: False
 data_mode: Real  # 只使用 Real 数据训练，可选: "Camera", "Real", "Camera+Real"
 

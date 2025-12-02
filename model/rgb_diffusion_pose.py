@@ -1,5 +1,9 @@
+import os
+from pathlib import Path
+
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from rotation_utils import Ortho6d2Mat
 import torchvision
 import torchvision.models as models
@@ -9,7 +13,7 @@ from model.rgb_network import time_cond
 from model.rgb_network import pose_s_mlp, pose_s_condition_FCAM1, pose_s_condition_FCAM2, pose_s_condition_FCAM3, pose_s_condition_FCAM4, pose_s_condition_FCAM5, pose_s_condition_FCAM6, pose_s_condition_FCAM7, pose_s_condition_concat0, pose_s_condition_concat1, pose_s_condition_concat2, pose_s_decoder
 from model.rgb_network import pose_t_mlp, pose_t_condition_FCAM1, pose_t_condition_FCAM2, pose_t_condition_FCAM3, pose_t_condition_FCAM4, pose_t_condition_FCAM5, pose_t_condition_FCAM6, pose_t_condition_FCAM7, pose_t_condition_concat0, pose_t_condition_concat1, pose_t_condition_concat2, pose_t_decoder
 from model.rgb_network import pose_R_mlp, pose_R_condition_FCAM1, pose_R_condition_FCAM2, pose_R_condition_FCAM3, pose_R_condition_FCAM4, pose_R_condition_FCAM5, pose_R_condition_FCAM6, pose_R_condition_FCAM7, pose_R_condition_concat0, pose_R_condition_concat1, pose_R_condition_concat2, pose_R_decoder
-from model.rgb_network import rgb_FSAM, pts_to_rgb_FCAM1 
+from model.rgb_network import rgb_FSAM, pts_to_rgb_FCAM1
 from model.rgb_network import pts_FSAM, rgb_to_pts_FCAM1
 from pointnet import PointNetfeat
 from losses import SmoothL1Dis, ChamferDis, PoseDis
@@ -17,6 +21,8 @@ from diffusers import DDPMScheduler, DDIMScheduler
 noise_scheduler = DDPMScheduler(num_train_timesteps=1000)
 ddim_scheduler = DDIMScheduler(num_train_timesteps=1000)
 ddim_scheduler.set_timesteps(num_inference_steps=2)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 def pose_guassian(b):
     noise_s = torch.randn(b, 3).cuda()
@@ -55,11 +61,160 @@ def _get_cfg_value(cfg, key, default=None):
     return getattr(cfg, key, default)
 
 
+def build_rgb_backbone(cfg):
+    """
+    Build RGB backbone according to config. Returns module and its output dim.
+    """
+    cfg = cfg or {}
+    name = _get_cfg_value(cfg, "name", "resnet18")
+    if name is None:
+        name = "resnet18"
+    name = str(name).lower()
+    pretrained = _get_cfg_value(cfg, "pretrained", True)
+    pretrained_path = _get_cfg_value(cfg, "pretrained_path", None)
+    if isinstance(pretrained_path, str) and pretrained_path.strip() == "":
+        pretrained_path = None
+
+    if name == "resnet18":
+        weights = torchvision.models.ResNet18_Weights.DEFAULT if pretrained else None
+        backbone = models.resnet18(weights=weights)
+        feat_dim = backbone.fc.in_features
+        backbone.fc = nn.Identity()
+    elif name.startswith("dinov2"):
+        hub_repo = _get_cfg_value(cfg, "local_repo", "checkpoints/hub/facebookresearch_dinov2_main")
+        if not os.path.isabs(hub_repo):
+            hub_repo = str((REPO_ROOT / hub_repo).resolve())
+        hub_model = _get_cfg_value(cfg, "hub_model", name)
+        resize = _get_cfg_value(cfg, "image_size", 224)
+        feature_key = _get_cfg_value(cfg, "feature_key", "x_norm_clstoken")
+        freeze = _get_cfg_value(cfg, "freeze", True)
+        dinov2_model = torch.hub.load(
+            hub_repo,
+            hub_model,
+            source="local",
+        )
+        feat_dim = getattr(dinov2_model, "num_features", getattr(dinov2_model, "embed_dim", None))
+        if feat_dim is None:
+            raise ValueError(f"Unable to determine feature dimension for {hub_model}.")
+        backbone = DINOv3FeatureExtractor(
+            dinov2_model,
+            resize_to=resize,
+            feature_key=feature_key,
+            keep_grad=not freeze,
+        )
+        pretrained_path = None
+    elif name.startswith("dinov3"):
+        hub_repo = _get_cfg_value(cfg, "local_repo", "checkpoints/hub/dinov3-main")
+        if not os.path.isabs(hub_repo):
+            hub_repo = str((REPO_ROOT / hub_repo).resolve())
+        hub_model = _get_cfg_value(cfg, "hub_model", "dinov3_vitl16")
+        weights_path = _get_cfg_value(cfg, "weights_path", "")
+        resize = _get_cfg_value(cfg, "image_size", 224)
+        feature_key = _get_cfg_value(cfg, "feature_key", "x_norm_clstoken")
+        freeze = _get_cfg_value(cfg, "freeze", True)
+        load_kwargs = {"source": "local"}
+        if weights_path:
+            load_kwargs["weights"] = weights_path
+        dinov3_model = torch.hub.load(
+            hub_repo,
+            hub_model,
+            **load_kwargs,
+        )
+        feat_dim = getattr(dinov3_model, "num_features", getattr(dinov3_model, "embed_dim", None))
+        if feat_dim is None:
+            raise ValueError(f"Unable to determine feature dimension for {hub_model}.")
+        backbone = DINOv3FeatureExtractor(
+            dinov3_model,
+            resize_to=resize,
+            feature_key=feature_key,
+            keep_grad=not freeze,
+        )
+        pretrained_path = None
+    else:
+        raise ValueError(f"Unsupported rgb backbone: {name}")
+
+    if pretrained_path is not None:
+        state = torch.load(pretrained_path, map_location="cpu")
+        if isinstance(state, dict) and "state_dict" in state:
+            state = state["state_dict"]
+        backbone.load_state_dict(state, strict=False)
+
+    return backbone, feat_dim, name
+
+
+def _normalize_backbone_output(features):
+    if isinstance(features, (list, tuple)):
+        features = features[0]
+    elif isinstance(features, dict):
+        for key in ("features", "x", "logits"):
+            if key in features:
+                features = features[key]
+                break
+        else:
+            # fall back to the first value
+            features = next(iter(features.values()))
+    return features
+
+
+class DINOv3FeatureExtractor(nn.Module):
+    """
+    Adapter that wraps Meta's official DINOv3 hub models so they can replace the
+    ResNet encoder without changing the downstream diffusion head.
+    """
+
+    def __init__(self, model, resize_to=224, feature_key="x_norm_clstoken", keep_grad=False):
+        super().__init__()
+        self.model = model
+        self.resize_to = resize_to
+        self.feature_key = feature_key
+        self.keep_grad = keep_grad
+        dataset_mean = torch.tensor([0.485, 0.456, 0.406], dtype=torch.float32).view(1, 3, 1, 1)
+        dataset_std = torch.tensor([0.229, 0.224, 0.225], dtype=torch.float32).view(1, 3, 1, 1)
+        self.register_buffer("dataset_mean", dataset_mean, persistent=False)
+        self.register_buffer("dataset_std", dataset_std, persistent=False)
+        if not keep_grad:
+            for param in self.model.parameters():
+                param.requires_grad = False
+            self.model.eval()
+
+    def _resize(self, x):
+        if self.resize_to is None:
+            return x
+        if isinstance(self.resize_to, (tuple, list)):
+            target_size = tuple(self.resize_to)
+        else:
+            target_size = (self.resize_to, self.resize_to)
+        if x.shape[-2:] != target_size:
+            x = F.interpolate(x, size=target_size, mode="bicubic", align_corners=False)
+        return x
+
+    def forward(self, x):
+        x = x * self.dataset_std.to(x.device) + self.dataset_mean.to(x.device)
+        x = torch.clamp(x, 0.0, 1.0)
+        x = self._resize(x)
+        if self.keep_grad:
+            feats = self.model.forward_features(x)
+        else:
+            with torch.no_grad():
+                feats = self.model.forward_features(x)
+        if isinstance(feats, dict):
+            if self.feature_key not in feats:
+                raise KeyError(f"DINOv3 outputs do not contain key `{self.feature_key}`.")
+            feats = feats[self.feature_key]
+        return feats
+
+
 class DIFFUSION(nn.Module):
-    def __init__(self, text_condition_cfg=None):
+    def __init__(self, text_condition_cfg=None, rgb_backbone_cfg=None):
         super(DIFFUSION, self).__init__()
-        self.rgb_cam_extractor = models.resnet18(weights = torchvision.models.ResNet18_Weights.DEFAULT)
-        self.rgb_cam_extractor.fc = nn.Identity()
+        self.rgb_cam_extractor, rgb_dim, self.rgb_backbone_name = build_rgb_backbone(rgb_backbone_cfg)
+        if rgb_dim != 512:
+            self.rgb_feat_proj = nn.Sequential(
+                nn.LayerNorm(rgb_dim),
+                nn.Linear(rgb_dim, 512),
+            )
+        else:
+            self.rgb_feat_proj = nn.Identity()
         self.pts_mlp = PointNetfeat()
         self.time_cond = time_cond() 
         self.rgb_FSAM = rgb_FSAM()
@@ -133,16 +288,18 @@ class DIFFUSION(nn.Module):
                 nn.ReLU(inplace=True),
                 nn.Linear(512, 512),
             )
-            self.register_buffer("text_zero", torch.zeros(1, self.text_embed_dim), persistent=False)
+            self.register_buffer("text_zero", torch.zeros(1, self.text_embed_dim))
         else:
-            self.register_buffer("text_zero", torch.zeros(1, 1), persistent=False)
+            self.register_buffer("text_zero", torch.zeros(1, 1))
 
     def forward(self, inputs):
         end_points = {}
         rgb = inputs['rgb']
         pts = inputs['pts'] # b*1024*3
         b = rgb.size(0)
-        rgb_global = self.rgb_cam_extractor(rgb) # b*512
+        rgb_feat = self.rgb_cam_extractor(rgb)
+        rgb_feat = _normalize_backbone_output(rgb_feat)
+        rgb_global = self.rgb_feat_proj(rgb_feat) # b*512
         c = torch.mean(pts, 1, keepdim=True)
         pts = pts - c
         pts_global = self.pts_mlp(pts.permute(0, 2, 1)) # b*512

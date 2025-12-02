@@ -146,6 +146,11 @@ python tools/generate_metric3d_depth.py \
 
 完成深度生成后，可在 `config/rgb_diffusion_pose_clip.yaml` 中通过 `train_dataset.depth_type` / `test.depth_type` 在 `dinov2` 与 `metric3d` 之间切换，用于做对比实验。
 
+- 若要比较 RGB 编码器，可在同一个配置文件的 `rgb_backbone` 块里切换：
+  - **dinov2**：将 `name` 设置为 `dinov2_vitb14` 等型号，并把 `local_repo` 指向离线缓存（例如 `checkpoints/hub/facebookresearch_dinov2_main`）。代码会调用 `torch.hub.load(local_repo, model_name, source='local')`，无需联网。
+  - **dinov3**：保持与 dinov2 一样的配置方式，同时增加 `weights_path`（本地 `.pth`，如 `checkpoints/hub/checkpoints/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth`）。我们会按照 `torch.hub.load(local_repo, hub_model, source='local', weights=weights_path)` 的形式加载官方模型，再把 CLS token 输出映射到 512 维供 FCAM 使用。
+  - `image_size` 与 `feature_key` 分别控制裁剪尺寸与抽取的 token，`freeze` 可决定是否训练 ViT。
+
 ### 2.6 数据预处理（可选）
 
 如果需要直接复用官方提供的深度恢复结果，可以下载作者预处理好的 `real_test` 数据：
