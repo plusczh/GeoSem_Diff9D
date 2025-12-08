@@ -73,7 +73,7 @@ test:
   
 rd_seed: 1
 
-per_val: 10  # do the evaluation per per_val epochs 
+per_val: 50  # do the evaluation per per_val epochs 
 per_write: 10  # write down the info per per_write iterations
 
 text_condition:

@@ -14,19 +14,19 @@ OBJ_MODEL_DIR = os.path.join(BASE_DIR, 'data', 'obj_models')
 
 def create_img_list(data_dir):
     """ Create train/val/test data list for CAMERA and Real. """
-    # # CAMERA dataset
-    # for subset in ['train', 'val']:
-    #     img_list = []
-    #     img_dir = os.path.join(data_dir, 'camera', subset)
-    #     folder_list = [name for name in os.listdir(img_dir) if os.path.isdir(os.path.join(img_dir, name))]
-    #     for i in range(10*len(folder_list)):
-    #         folder_id = int(i) // 10
-    #         img_id = int(i) % 10
-    #         img_path = os.path.join(subset, '{:05d}'.format(folder_id), '{:04d}'.format(img_id))
-    #         img_list.append(img_path)
-    #     with open(os.path.join(data_dir, 'camera', subset+'_list_all.txt'), 'w') as f:
-    #         for img_path in img_list:
-    #             f.write("%s\n" % img_path)
+    # CAMERA dataset
+    for subset in ['train', 'val']:
+        img_list = []
+        img_dir = os.path.join(data_dir, 'CAMERA', subset)
+        folder_list = [name for name in os.listdir(img_dir) if os.path.isdir(os.path.join(img_dir, name))]
+        for i in range(10*len(folder_list)):
+            folder_id = int(i) // 10
+            img_id = int(i) % 10
+            img_path = os.path.join(subset, '{:05d}'.format(folder_id), '{:04d}'.format(img_id))
+            img_list.append(img_path)
+        with open(os.path.join(data_dir, 'CAMERA', subset+'_list_all.txt'), 'w') as f:
+            for img_path in img_list:
+                f.write("%s\n" % img_path)
     # Real dataset
     for subset in ['train', 'test']:
         img_list = []
@@ -159,12 +159,12 @@ def process_data(img_path, depth, subset=None):
 
 def annotate_camera_train(data_dir):
     """ Generate gt labels for CAMERA train data. """
-    camera_train = open(os.path.join(data_dir, 'camera', 'train_list_all.txt')).read().splitlines()
+    camera_train = open(os.path.join(data_dir, 'CAMERA', 'train_list_all.txt')).read().splitlines()
     intrinsics = np.array([[577.5, 0, 319.5], [0, 577.5, 239.5], [0, 0, 1]])
 
     valid_img_list = []
     for img_path in tqdm(camera_train):
-        img_full_path = os.path.join(data_dir, 'camera', img_path)
+        img_full_path = os.path.join(data_dir, 'CAMERA', img_path)
         all_exist = os.path.exists(img_full_path + '_color.png') and \
                     os.path.exists(img_full_path + '_coord.png') and \
                     os.path.exists(img_full_path + '_depth.png') and \
@@ -195,7 +195,7 @@ def annotate_camera_train(data_dir):
             cPickle.dump(gts, f)
         valid_img_list.append(img_path)
     # write valid img list to file
-    with open(os.path.join(data_dir, 'camera/train_list.txt'), 'w') as f:
+    with open(os.path.join(data_dir, 'CAMERA/train_list.txt'), 'w') as f:
         for img_path in valid_img_list:
             f.write("%s\n" % img_path)
 
@@ -275,7 +275,7 @@ def annotate_test_data(data_dir):
     #   val        3792 imgs        132 imgs         1856 (23) imgs      50 insts
     #   test       0 img            0 img            0 img               2 insts
 
-    camera_val = open(os.path.join(data_dir, 'camera', 'val_list_all.txt')).read().splitlines()
+    camera_val = open(os.path.join(data_dir, 'CAMERA', 'val_list_all.txt')).read().splitlines()
     real_test = open(os.path.join(data_dir, 'Real', 'test_list_all.txt')).read().splitlines()
     camera_intrinsics = np.array([[577.5, 0, 319.5], [0, 577.5, 239.5], [0, 0, 1]])
     real_intrinsics = np.array([[591.0125, 0, 322.525], [0, 590.16775, 244.11084], [0, 0, 1]])
@@ -389,6 +389,6 @@ if __name__ == '__main__':
     # create list for all data
     create_img_list(data_dir)
     # annotate dataset and re-write valid data to list
-    # annotate_camera_train(data_dir)
-    annotate_real_train(data_dir)
+    annotate_camera_train(data_dir)
+    # annotate_real_train(data_dir)
     # annotate_test_data(data_dir)

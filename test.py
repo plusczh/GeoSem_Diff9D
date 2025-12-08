@@ -24,7 +24,7 @@ def get_parser():
     # pretrain
     parser.add_argument("--gpus",
                         type=str,
-                        default="1",
+                        default="2",
                         help="gpu num")
     parser.add_argument("--config",
                         type=str,
@@ -32,7 +32,7 @@ def get_parser():
                         help="path to config file")
     parser.add_argument("--test_epoch",
                         type=int,
-                        default=60,
+                        default=900,
                         help="test epoch")
     parser.add_argument('--mask_label', action='store_true', default=False,
                         help='whether having mask labels of real data')

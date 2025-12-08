@@ -33,11 +33,11 @@ def get_parser():
     # pretrain
     parser.add_argument("--gpus",
                         type=str,
-                        default="0",
+                        default="2",
                         help="gpu num")
     parser.add_argument("--config",
                         type=str,
-                        default="config/rgb_diffusion_pose_clip.yaml",
+                        default="config/rgb_diffusion_pose.yaml",
                         help="path to config file")
     parser.add_argument("--checkpoint_epoch",
                         type=int,
@@ -189,6 +189,19 @@ if __name__ == "__main__":
         "real": real_dataloader,
     }
 
+    # [Validation] Add TestDataset for evaluation
+    if True: # Always add eval dataloader for now
+        from dataset import TestDataset
+        test_dataset = TestDataset(cfg.test, BASE_DIR, text_cfg=text_condition_cfg)
+        eval_dataloader = torch.utils.data.DataLoader(
+            test_dataset,
+            batch_size=1,
+            num_workers=cfg.train_dataloader.num_workers,
+            shuffle=False,
+            drop_last=False
+        )
+        dataloaders["eval"] = eval_dataloader
+    
     # solver
     Trainer = Solver(model=model, data_mode=data_mode, loss=loss,
                      dataloaders=dataloaders,

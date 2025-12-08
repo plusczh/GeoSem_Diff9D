@@ -1076,7 +1076,7 @@ def evaluate(path, logger=None):
     degree_thres_list = list(range(0, 61, 1))
     shift_thres_list = [i / 2 for i in range(21)]
     iou_thres_list = [i / 100 for i in range(101)]
-    compute_independent_mAP(final_results, synset_names,
+    iou_3d_aps, pose_aps = compute_independent_mAP(final_results, synset_names,
                             degree_thresholds=degree_thres_list,
                             shift_thresholds=shift_thres_list,
                             iou_3d_thresholds=iou_thres_list, logger=logger, log_dir=path)
@@ -1085,3 +1085,5 @@ def evaluate(path, logger=None):
     #                         degree_thresholds=[5, 10],
     #                         shift_thresholds=[2, 5, 10],
     #                         iou_3d_thresholds=[0.10, 0.25, 0.50, 0.75], logger=logger, log_dir=path)
+    
+    return iou_3d_aps, pose_aps

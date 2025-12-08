@@ -125,10 +125,11 @@ model.cuda()
 #     print(name)
 
 
+TRAIN_DATASET = "CAMERA"    # "Real" or "CAMERA"
 
 # Get base directory (parent of tools/)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-train_list_path = os.path.join(BASE_DIR, 'data', 'Real', 'train_list_all.txt')
+train_list_path = os.path.join(BASE_DIR, 'data', TRAIN_DATASET, 'train_list_all.txt')
 
 img_list = [line.rstrip('\n') for line in open(train_list_path)]
 
@@ -141,8 +142,8 @@ for idx, img in enumerate(img_list):
     scene = parts[1]  # scene_X
     number = parts[2]  # 0000
     
-    img_path = os.path.join(BASE_DIR, 'data', 'Real', 'train', scene, number + '_color.png')
-    depth_save_path = os.path.join(BASE_DIR, 'data', 'Real', 'train', scene, number + '_dinov2_depth.npy')
+    img_path = os.path.join(BASE_DIR, 'data', TRAIN_DATASET, 'train', scene, number + '_color.png')
+    depth_save_path = os.path.join(BASE_DIR, 'data', TRAIN_DATASET, 'train', scene, number + '_dinov2_depth.npy')
     
     # Skip if already processed
     if os.path.exists(depth_save_path):
