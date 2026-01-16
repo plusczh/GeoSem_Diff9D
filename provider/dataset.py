@@ -424,6 +424,7 @@ class TestDataset():
                 print(f"[TextPrompt] {exc}")
                 self.text_prompt_bank = None
         self.depth_type = config.get("depth_type", "dinov2")
+        # self.depth_type = "dinov2_large"
 
     def __len__(self):
         return len(self.result_pkl_list)

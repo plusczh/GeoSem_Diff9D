@@ -46,11 +46,26 @@ class Solver(gorilla.solver.BaseSolver):
         self.lr_scheduler = optim.lr_scheduler.CyclicLR(self.optimizer, base_lr=1e-6, max_lr=1e-4,
                                             step_size_up=cfg.max_epoch * cfg.num_mini_batch_per_epoch // 200, mode='triangular', cycle_momentum=False)
         
-        # # 使用 CosineAnnealingWarmRestarts，学习率平滑衰减，避免周期性震荡
+        # # Fine-tuning 优化的学习率调度器
         # total_steps = cfg.max_epoch * cfg.num_mini_batch_per_epoch
-        # self.lr_scheduler = optim.lr_scheduler.CosineAnnealingLR(
-        #     self.optimizer, T_max=total_steps, eta_min=1e-6
-        # )
+        # warmup_steps = cfg.num_mini_batch_per_epoch * 10  # 延长warmup到10个epoch，更平滑
+        
+        # # 创建warmup + cosine衰减的学习率调度器
+        # from torch.optim.lr_scheduler import LambdaLR
+        
+        # def lr_lambda(current_step):
+        #     if current_step < warmup_steps:
+        #         # Warmup阶段：从0.1开始（而不是0），更平滑地启动
+        #         # 从 0.1 * lr 增长到 1.0 * lr
+        #         warmup_factor = 0.1 + 0.9 * float(current_step) / float(max(1, warmup_steps))
+        #         return warmup_factor
+        #     else:
+        #         # Cosine退火阶段：平滑降低到原学习率的1/10
+        #         progress = float(current_step - warmup_steps) / float(max(1, total_steps - warmup_steps))
+        #         # 从1.0降到0.1（保持在较小范围，适合fine-tuning）
+        #         return max(0.1, 0.5 * (1.0 + np.cos(np.pi * progress)))
+        
+        # self.lr_scheduler = LambdaLR(self.optimizer, lr_lambda=lr_lambda)
 
 
         bnm_lmbd = lambda it: max(cfg.bn.bn_momentum*cfg.bn.bn_decay**(int(it / cfg.bn.decay_step)), cfg.bn.bnm_clip)
@@ -97,6 +112,11 @@ class Solver(gorilla.solver.BaseSolver):
         mode = 'train'
         self.model.train()
         end = time.time()
+        
+        # 在每个epoch开始时清理一次内存
+        torch.cuda.empty_cache()
+        import gc
+        gc.collect()
 
         # 根据 data_mode 选择训练模式
         has_syn = self.dataloaders["syn"] is not None
@@ -149,6 +169,13 @@ class Solver(gorilla.solver.BaseSolver):
             })
 
             self.log_buffer.update(dict_info_step)
+            
+            # Free memory periodically to prevent cache buildup
+            if i % 50 == 0:  # 每50次迭代清理一次，更频繁
+                torch.cuda.empty_cache()
+                # 清理Python的内存碎片
+                import gc
+                gc.collect()
 
             if i % self.per_write == 0:
                 # ipdb.set_trace()
@@ -325,7 +352,13 @@ class Solver(gorilla.solver.BaseSolver):
                 model=self.model, filename=best_ckpt_path, optimizer=self.optimizer, 
                 meta={'iter': self.iter, "epoch": self.epoch, "best_val_metric": self.best_val_metric})
         
-        # Clean up temp files? Maybe keep them for debugging.
+        # Clean up temp files to prevent cache growth
+        import shutil
+        try:
+            shutil.rmtree(temp_save_path)
+            self.logger.info(f"Cleaned up temporary evaluation files at {temp_save_path}")
+        except Exception as e:
+            self.logger.warning(f"Failed to clean up temp files: {e}")
         
         return {'iou_25': current_metric}
 

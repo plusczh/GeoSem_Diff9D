@@ -33,11 +33,11 @@ def get_parser():
     # pretrain
     parser.add_argument("--gpus",
                         type=str,
-                        default="2",
+                        default="1",
                         help="gpu num")
     parser.add_argument("--config",
                         type=str,
-                        default="config/rgb_diffusion_pose.yaml",
+                        default="config/rgb_diffusion_pose_dinov3.yaml",
                         help="path to config file")
     parser.add_argument("--checkpoint_epoch",
                         type=int,
@@ -92,14 +92,47 @@ if __name__ == "__main__":
         raise Exception('architecture {} not supported yet'.format(cfg.model_arch))
 
 
-    if cfg.checkpoint_epoch != -1:
+    # 加载预训练模型/checkpoint
+    checkpoint_loaded = False
+    
+    # 优先级1: 配置文件中的预训练模型
+    pretrain_cfg = cfg.get("pretrain", None)
+    if pretrain_cfg is not None and pretrain_cfg.get("use_pretrain", False):
+        checkpoint_path = pretrain_cfg.get("checkpoint_path", "")
+        if checkpoint_path and os.path.exists(checkpoint_path):
+            logger.info("=> loading pretrained model from {} ...".format(checkpoint_path))
+            # 对于微调场景，使用 strict=False 允许部分参数不匹配
+            strict_mode = pretrain_cfg.get("strict_load", False)
+            checkpoint_file = gorilla.solver.load_checkpoint(
+                model=model, 
+                filename=checkpoint_path, 
+                strict=strict_mode
+            )
+            logger.info("=> pretrained model loaded successfully (strict={})".format(strict_mode))
+            # 对于预训练模型，可以选择是否继承epoch和iter
+            if pretrain_cfg.get("resume_training", False):
+                start_epoch = checkpoint_file['meta']['epoch']+1
+                start_iter = checkpoint_file['meta']['iter']
+            else:
+                start_epoch = 1
+                start_iter = 0
+            del checkpoint_file
+            checkpoint_loaded = True
+        else:
+            logger.warning("=> pretrain checkpoint not found at: {}".format(checkpoint_path))
+    
+    # 优先级2: 命令行参数指定的checkpoint_epoch
+    if not checkpoint_loaded and cfg.checkpoint_epoch != -1:
         logger.info("=> loading checkpoint from epoch {} ...".format(cfg.checkpoint_epoch))
         checkpoint = os.path.join(cfg.log_dir, 'epoch_' + str(cfg.checkpoint_epoch) + '.pth')
         checkpoint_file = gorilla.solver.load_checkpoint(model=model, filename=checkpoint)
         start_epoch = checkpoint_file['meta']['epoch']+1
         start_iter = checkpoint_file['meta']['iter']
         del checkpoint_file
-    else:
+        checkpoint_loaded = True
+    
+    # 如果没有加载任何checkpoint，从头开始训练
+    if not checkpoint_loaded:
         start_epoch = 1
         start_iter = 0
 

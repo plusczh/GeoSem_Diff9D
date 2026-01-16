@@ -34,14 +34,20 @@ def ChamferDis(p1, p2):
     return dis.mean()
 
 
-def PoseDis(s0, t0, R0, s1, t1, R1):
+def PoseDis(s0, t0, R0, s1, t1, R1, weight_r=1.0, weight_t=10.0, weight_s=1.0):
     '''
-    r1, r2: b*6
+    r1, r2: b*6 or b*3*3
     t1, t2: b*3
     s1, s2: b*3
+    weight_r: 旋转损失权重
+    weight_t: 平移损失权重（增加以平衡数值尺度）
+    weight_s: 尺度损失权重
     '''
     dis_r = torch.mean(torch.norm(R0 - R1, dim=1))
     dis_t = torch.mean(torch.norm(t0 - t1, dim=1))
     dis_s = torch.mean(torch.norm(s0 - s1, dim=1))
+    # print("dis_r:", dis_r)
+    # print("dis_t:", dis_t)
+    # print("dis_s:", dis_s)
 
-    return dis_r + dis_t + dis_s
+    return weight_r * dis_r + weight_t * dis_t + weight_s * dis_s

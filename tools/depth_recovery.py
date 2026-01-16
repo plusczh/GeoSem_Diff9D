@@ -125,25 +125,40 @@ model.cuda()
 #     print(name)
 
 
-TRAIN_DATASET = "CAMERA"    # "Real" or "CAMERA"
+# ========== 配置区域 ==========
+DATASET = "Real"           # "Real" or "CAMERA"
+MODE = "test"              # "train" or "test"
+DEPTH_SUFFIX = "_dinov2_large_new_depth"  # 深度文件后缀，完整文件名为: {number}{DEPTH_SUFFIX}.npy
+# ==============================
 
 # Get base directory (parent of tools/)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-train_list_path = os.path.join(BASE_DIR, 'data', TRAIN_DATASET, 'train_list_all.txt')
 
-img_list = [line.rstrip('\n') for line in open(train_list_path)]
+# 根据模式选择列表文件和数据目录
+if MODE == "train":
+    list_path = os.path.join(BASE_DIR, 'data', DATASET, 'train_list_all.txt')
+    data_subdir = 'train'
+elif MODE == "test":
+    list_path = os.path.join(BASE_DIR, 'data', DATASET, 'test_list_all.txt')
+    data_subdir = 'test'
+else:
+    raise ValueError(f"Invalid MODE: {MODE}. Must be 'train' or 'test'")
 
-print(f"Found {len(img_list)} training images to process\n")
+img_list = [line.rstrip('\n') for line in open(list_path)]
+
+print(f"Dataset: {DATASET}, Mode: {MODE}")
+print(f"Depth suffix: {DEPTH_SUFFIX}.npy")
+print(f"Found {len(img_list)} images to process\n")
 
 for idx, img in enumerate(img_list):
-    # img format: train/scene_X/0000
-    # Real file path: data/Real/train/scene_X/0000_color.png
-    parts = img.split('/')  # ['train', 'scene_X', '0000']
+    # img format: train/scene_X/0000 or test/scene_X/0000
+    # Real file path: data/Real/train/scene_X/0000_color.png or data/Real/test/scene_X/0000_color.png
+    parts = img.split('/')  # ['train'/'test', 'scene_X', '0000']
     scene = parts[1]  # scene_X
     number = parts[2]  # 0000
     
-    img_path = os.path.join(BASE_DIR, 'data', TRAIN_DATASET, 'train', scene, number + '_color.png')
-    depth_save_path = os.path.join(BASE_DIR, 'data', TRAIN_DATASET, 'train', scene, number + '_dinov2_depth.npy')
+    img_path = os.path.join(BASE_DIR, 'data', DATASET, data_subdir, scene, number + '_color.png')
+    depth_save_path = os.path.join(BASE_DIR, 'data', DATASET, data_subdir, scene, number + DEPTH_SUFFIX + '.npy')
     
     # Skip if already processed
     if os.path.exists(depth_save_path):
@@ -184,7 +199,7 @@ for idx, img in enumerate(img_list):
 
     # Save depth as .npy file
     np.save(depth_save_path, result.cpu().numpy())
-    print(f"  ✓ Saved: {number}_dinov2_depth.npy")
+    print(f"  ✓ Saved: {number}{DEPTH_SUFFIX}.npy")
 
 print(f"\n✅ Depth generation completed!")
 

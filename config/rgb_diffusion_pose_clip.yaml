@@ -37,8 +37,12 @@ num_category: 6
 num_prior: 1024
 
 loss:
-  gamma1: 1.0
-  gamma2: 10
+  gamma1: 1.0  # 旋转损失权重
+  gamma2: 10   # 平移损失权重
+  gamma3: 1.0  # 尺度损失权重
+  use_nocs_supervision: False  # 是否启用 NOCS 监督
+  gamma_nocs_shape: 0.1  # NOCS 形状损失权重
+  nocs_loss_type: smoothl1  # NOCS 损失类型: smoothl1 或 chamfer
 
 train_dataset:
   img_size: 192
@@ -87,3 +91,4 @@ text_condition:
   default_prompt: "an unknown tabletop object"
   dropout_prob: 0.1
   device: cuda
+  fusion_mode: concat  # 文本融合模式: concat (简单拼接+MLP) 或 cross_attention (交叉注意力)

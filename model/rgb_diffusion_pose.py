@@ -17,6 +17,7 @@ from model.rgb_network import rgb_FSAM, pts_to_rgb_FCAM1
 from model.rgb_network import pts_FSAM, rgb_to_pts_FCAM1
 from pointnet import PointNetfeat
 from losses import SmoothL1Dis, ChamferDis, PoseDis
+from model.trans_hypothesis import Cross_Attention, FCAM
 from diffusers import DDPMScheduler, DDIMScheduler
 noise_scheduler = DDPMScheduler(num_train_timesteps=1000)
 ddim_scheduler = DDIMScheduler(num_train_timesteps=1000)
@@ -170,8 +171,8 @@ class DINOv3FeatureExtractor(nn.Module):
         self.keep_grad = keep_grad
         dataset_mean = torch.tensor([0.485, 0.456, 0.406], dtype=torch.float32).view(1, 3, 1, 1)
         dataset_std = torch.tensor([0.229, 0.224, 0.225], dtype=torch.float32).view(1, 3, 1, 1)
-        self.register_buffer("dataset_mean", dataset_mean, persistent=False)
-        self.register_buffer("dataset_std", dataset_std, persistent=False)
+        self.register_buffer("dataset_mean", dataset_mean)
+        self.register_buffer("dataset_std", dataset_std)
         if not keep_grad:
             for param in self.model.parameters():
                 param.requires_grad = False
@@ -267,52 +268,39 @@ class DIFFUSION(nn.Module):
         self.use_text_condition = False
         self.text_embed_dim = None
         self.text_proj = None
-        # self.text_to_rgb = None # Removed for concatenation
-        # self.text_to_pts = None # Removed for concatenation
-        self.cond_fusion = None # Added for feature fusion
+        self.text_fusion_mode = "concat"  # Default: concat
+        self.text_cross_attn = None
+        self.text_to_rgb_attn = None
+        self.text_to_pts_attn = None
 
         if text_condition_cfg is not None and _get_cfg_value(text_condition_cfg, "enable", False):
             self.use_text_condition = True
             self.text_embed_dim = _get_cfg_value(text_condition_cfg, "embedding_dim", 1024)
+            self.text_fusion_mode = _get_cfg_value(text_condition_cfg, "fusion_mode", "concat")
+            
+            # Text embedding projection (common for all fusion modes)
             self.text_proj = nn.Sequential(
                 nn.LayerNorm(self.text_embed_dim),
                 nn.Linear(self.text_embed_dim, 512),
                 nn.ReLU(inplace=True),
                 nn.Linear(512, 512),
             )
-            # We will concatenate text features, so we need a fusion layer to bring dimensions back
-            # Original dims: time(128) + rgb(512) + pts(512) = 1152 -> projected to 1408? 
-            # Wait, line 340: condition_emb_init = torch.cat([time_cond, rgb_global, pts_global], dim=-1)
-            # time_cond is 128 (line 338)
-            # rgb_global is 512 (line 302/316)
-            # pts_global is 512 (line 305/317)
-            # Total = 1152. 
-            # But the code comments say (B, 1408). 
-            # Let's check if rgb_global or pts_global dimensions are different.
-            # rgb_FSAM -> 512. pts_FSAM -> 512.
-            # It seems the original code comment (1408) might be referring to an older version or I am missing something.
-            # 128 + 512 + 512 = 1152. 
-            # If we add text (512), it becomes 1152 + 512 = 1664.
-            # We need to project it back to what the denoise net expects.
-            # If denoise net expects 1408, then 1152 was padded? Or maybe 1408 is just wrong comment.
-            # Let's assume the network expects 1408. 
-            # Wait, I see `pose_s_condition_FCAM1`. Let's check `model/rgb_network.py` to be sure about input dim if possible.
-            # For now, let's assume we need to maintain the dimension that `denoise_s_net_FCAM1` expects.
-            # If the original code worked with `cat([time, rgb, pts])`, then the input dim is 1152.
-            # The comment `# (B,1408)` might be misleading or from a version where rgb/pts were 640?
-            # 640+640+128 = 1408. This suggests rgb/pts might be 640.
-            # But `rgb_feat_proj` maps to 512.
-            # Let's look at `rgb_network.py` if possible, but I can't right now.
-            # I will assume the original concatenation was correct and just add a projection layer.
             
-            # Let's default to projecting back to 1152 + 256? No, let's trust the code structure.
-            # If we use concatenation, we should project [time, rgb, pts, text] back to [time, rgb, pts] dimension.
-            # But wait, if I project, I lose the explicit separation. 
-            # Ideally: cat([time, rgb, pts, text]) -> Linear -> 1408 (or whatever the net takes).
-            # Since I don't know the exact expected dim (comment says 1408, calculation says 1152), 
-            # I will implement a dynamic fusion that projects to `rgb_global.shape[-1] * 2 + time_cond.shape[-1]`.
-            
-            pass # logic moved to forward
+            # Choose fusion method
+            if self.text_fusion_mode == "cross_attention":
+                # Use cross-attention fusion
+                # Text attends to RGB and point cloud features
+                self.text_cross_attn = FCAM(dim=512, num_heads=8, drop=0.1, attn_drop=0.1)
+                self.text_to_rgb_attn = FCAM(dim=512, num_heads=8, drop=0.1, attn_drop=0.1)
+                self.text_to_pts_attn = FCAM(dim=512, num_heads=8, drop=0.1, attn_drop=0.1)
+            else:
+                # Use simple concatenation + MLP fusion (default)
+                base_dim = 128 + 512 + 512  # time + rgb + pts = 1152
+                text_dim = 512
+                self.fusion_layer = nn.Sequential(
+                    nn.Linear(base_dim + text_dim, base_dim),
+                    nn.ReLU(inplace=True)
+                )
             
             self.register_buffer("text_zero", torch.zeros(1, self.text_embed_dim))
         else:
@@ -342,10 +330,24 @@ class DIFFUSION(nn.Module):
         rgb_global = rgb_global2.squeeze(1)   # (B,512)
         pts_global = pts_global2.squeeze(1)   # (B,512)
 
-        # Fixed CLIP Fusion: Use concatenation instead of addition
+        # Text fusion with RGB and point cloud features
         text_feat = None
         if self.use_text_condition:
-             text_feat = self._get_text_feat(inputs, rgb_global.device)
+            text_feat = self._get_text_feat(inputs, rgb_global.device)  # (B, 512)
+            
+            if self.text_fusion_mode == "cross_attention":
+                # Use cross-attention to fuse text with RGB and point cloud
+                text_feat_unsq = text_feat.unsqueeze(1)  # (B, 1, 512)
+                rgb_unsq = rgb_global.unsqueeze(1)  # (B, 1, 512)
+                pts_unsq = pts_global.unsqueeze(1)  # (B, 1, 512)
+                
+                # Text-guided enhancement of RGB and point features
+                rgb_enhanced = self.text_to_rgb_attn(text_feat_unsq, rgb_unsq).squeeze(1)  # (B, 512)
+                pts_enhanced = self.text_to_pts_attn(text_feat_unsq, pts_unsq).squeeze(1)  # (B, 512)
+                
+                # Update features
+                rgb_global = rgb_global + rgb_enhanced  # Residual connection
+                pts_global = pts_global + pts_enhanced  # Residual connection
 
         del rgb_global0, rgb_global1, rgb_global2, pts_global0, pts_global1, pts_global2
 
@@ -366,37 +368,16 @@ class DIFFUSION(nn.Module):
             time_cond = self.time_cond(diffusion_steps.float()) # b*128     
             diff_s, diff_t, diff_R = pose_forward_diffusion(delta_s, gt_s, delta_t, gt_t, delta_R, gt_R, diffusion_steps)
             
-            # Original construction
+            # Construct condition embedding
             base_condition = torch.cat([time_cond, rgb_global, pts_global], dim=-1)
             
-            if text_feat is not None:
-                # If text is present, concatenate it.
-                # NOTE: This changes the dimension of condition_emb_init!
-                # The downstream FCAM layers must be able to handle this or we need to project back.
-                # Since we want to fix the "addition" issue first without changing architecture definitions in other files (if they are hardcoded),
-                # we must project back to the original dimension.
-                # Original dim = 128 + 512 + 512 = 1152 (assuming comments about 1408 are old/incorrect or include something else).
-                
-                # However, to properly utilize text, we SHOULD expand the capacity.
-                # But the user wants to "fix CLIP problem" first.
-                # The safest fix that keeps semantic info separated is:
-                # 1. Concat: [base, text]
-                # 2. Project: Linear(base_dim + text_dim -> base_dim)
-                # This forces the network to compress relevant text info into the existing channel space
-                # without destructive interference like simple addition.
-                
-                if not hasattr(self, 'fusion_layer'):
-                    # Lazy initialization of fusion layer on first forward to match dimensions
-                    in_dim = base_condition.shape[-1] + text_feat.shape[-1]
-                    out_dim = base_condition.shape[-1]
-                    self.fusion_layer = nn.Sequential(
-                        nn.Linear(in_dim, out_dim),
-                        nn.ReLU(inplace=True)
-                    ).to(base_condition.device)
-                
+            if text_feat is not None and self.text_fusion_mode == "concat":
+                # Concatenate text features and project back to base dimension
                 full_condition = torch.cat([base_condition, text_feat], dim=-1)
                 condition_emb_init = self.fusion_layer(full_condition)
             else:
+                # For cross_attention mode or no text: use base condition
+                # (cross_attention already fused text into rgb_global and pts_global)
                 condition_emb_init = base_condition
 
             # condition_emb_init = torch.cat([time_cond, rgb_global, pts_global], dim=-1)    # (B,1408)
@@ -473,21 +454,11 @@ class DIFFUSION(nn.Module):
                     time_cond = self.time_cond(time_cond)
                     
                     base_condition = torch.cat([time_cond, rgb_global, pts_global], dim=-1)
-                    if text_feat is not None:
-                         if not hasattr(self, 'fusion_layer'):
-                            # Should be initialized from loading weights if trained, 
-                            # but for safety in first run or testing untrained logic
-                            in_dim = base_condition.shape[-1] + text_feat.shape[-1]
-                            out_dim = base_condition.shape[-1]
-                            self.fusion_layer = nn.Sequential(
-                                nn.Linear(in_dim, out_dim),
-                                nn.ReLU(inplace=True)
-                            ).to(base_condition.device)
-                         
-                         full_condition = torch.cat([base_condition, text_feat], dim=-1)
-                         condition_emb_init = self.fusion_layer(full_condition)
+                    if text_feat is not None and self.text_fusion_mode == "concat":
+                        full_condition = torch.cat([base_condition, text_feat], dim=-1)
+                        condition_emb_init = self.fusion_layer(full_condition)
                     else:
-                         condition_emb_init = base_condition
+                        condition_emb_init = base_condition
                     
                     # condition_emb_init = torch.cat([time_cond, rgb_global, pts_global], dim=-1)    # (B,1408)
                     condition_emb_init = condition_emb_init.unsqueeze(1)   # (B,1,1408)
@@ -553,22 +524,27 @@ class DIFFUSION(nn.Module):
         return end_points
 
     def _get_text_feat(self, inputs, device):
+        """Extract and process text features from inputs."""
         text_emb = inputs.get('text_emb', None)
         if text_emb is None:
             text_emb = self.text_zero
+        
+        # Ensure 2D: [B, embed_dim]
         if text_emb.dim() == 1:
             text_emb = text_emb.unsqueeze(0)
+        elif text_emb.dim() != 2:
+            raise ValueError(f"Expected text_emb to be 1D or 2D, got shape {text_emb.shape}")
+        
         text_emb = text_emb.to(device).float()
-        # Match batch size
-        # Note: In inference or some training loops, rgb_global size might differ if batches are split, 
-        # but usually they match. Here we trust the caller handles batch alignment or broadcasting.
-        # But strictly, we should align with `b` from forward. 
-        # The original code expanded it.
-        # Let's check shape against text_emb's own batch dim vs expected.
-        # We can't easily check `b` here without passing it, but expand is safe if text_emb is 1.
+        
+        # Match batch size if needed
         if text_emb.shape[0] == 1 and inputs['rgb'].shape[0] > 1:
-             text_emb = text_emb.expand(inputs['rgb'].shape[0], -1)
-             
+            text_emb = text_emb.expand(inputs['rgb'].shape[0], -1)
+        
+        # Sanity check
+        assert text_emb.shape[0] == inputs['rgb'].shape[0], \
+            f"Batch size mismatch: text_emb {text_emb.shape[0]} vs rgb {inputs['rgb'].shape[0]}"
+        
         text_feat = self.text_proj(text_emb)
         return text_feat
 
@@ -577,6 +553,15 @@ class SupervisedLoss(nn.Module):
     def __init__(self, cfg):
         super(SupervisedLoss, self).__init__()
         self.cfg=cfg.loss
+        # 从配置文件读取损失权重，gamma2用于平移权重
+        self.weight_r = cfg.loss.get('gamma1', 1.0)  # 旋转权重
+        self.weight_t = cfg.loss.get('gamma2', 10.0)  # 平移权重（默认10倍）
+        self.weight_s = cfg.loss.get('gamma3', 1.0)  # 尺度权重
+        
+        # NOCS 监督配置
+        self.use_nocs_supervision = cfg.loss.get('use_nocs_supervision', False)
+        self.weight_nocs_shape = cfg.loss.get('gamma_nocs_shape', 0.1)  # NOCS 形状损失权重
+        self.nocs_loss_type = cfg.loss.get('nocs_loss_type', 'smoothl1')  # smoothl1 或 chamfer
 
     def forward(self, end_points):
 
@@ -589,10 +574,31 @@ class SupervisedLoss(nn.Module):
         R = end_points['delta_rotation0']
 
         loss_pose = self._get_loss(s1, t1, R1, s, t, R)
+        
+        # 添加 NOCS 监督损失
+        if self.use_nocs_supervision:
+            if 'pred_nocs_shape' in end_points and 'gt_nocs_shape' in end_points:
+                if self.nocs_loss_type == 'chamfer':
+                    loss_nocs = self._get_loss_shape(
+                        end_points['pred_nocs_shape'], 
+                        end_points['gt_nocs_shape']
+                    )
+                else:  # smoothl1
+                    loss_nocs = self._get_loss_nocs_shape(
+                        end_points['pred_nocs_shape'], 
+                        end_points['gt_nocs_shape']
+                    )
+                loss_pose = loss_pose + self.weight_nocs_shape * loss_nocs
+                end_points['loss_nocs'] = loss_nocs.item()
+        
         return loss_pose
     
     def _get_loss(self, s0, t0, R0, s1, t1, R1):
-        loss_pose = PoseDis(s0, t0, R0, s1, t1, R1)
+        # 使用加权损失
+        loss_pose = PoseDis(s0, t0, R0, s1, t1, R1, 
+                           weight_r=self.weight_r, 
+                           weight_t=self.weight_t, 
+                           weight_s=self.weight_s)
         return loss_pose
     
     def _get_loss_shape(self, shape_pred, shape_truth):

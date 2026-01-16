@@ -24,15 +24,15 @@ def get_parser():
     # pretrain
     parser.add_argument("--gpus",
                         type=str,
-                        default="2",
+                        default="1",
                         help="gpu num")
     parser.add_argument("--config",
                         type=str,
-                        default="config/rgb_diffusion_pose_clip_metric3d.yaml",
+                        default="config/rgb_diffusion_pose.yaml",
                         help="path to config file")
     parser.add_argument("--test_epoch",
                         type=int,
-                        default=900,
+                        default=-1,
                         help="test epoch")
     parser.add_argument('--mask_label', action='store_true', default=False,
                         help='whether having mask labels of real data')
@@ -102,7 +102,10 @@ if __name__ == "__main__":
             model = torch.nn.DataParallel(model, range(len(cfg.gpus.split(","))))
         model = model.cuda()
 
-        checkpoint = os.path.join(cfg.log_dir, 'epoch_' + str(cfg.test_epoch) + '.pth')
+        if cfg.test_epoch == -1: 
+            checkpoint = os.path.join(cfg.log_dir, 'best_model.pth')
+        else:
+            checkpoint = os.path.join(cfg.log_dir, 'epoch_' + str(cfg.test_epoch) + '.pth')
         logger.info("=> loading checkpoint from path: {} ...".format(checkpoint))
         gorilla.solver.load_checkpoint(model=model, filename=checkpoint)
 

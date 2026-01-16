@@ -20,7 +20,7 @@ bn:
   decay_step: 4000
   bnm_clip: 0.01
 
-max_epoch : 1000
+max_epoch : 300
 num_mini_batch_per_epoch: 2000
 
 num_category: 6
@@ -46,10 +46,10 @@ train_dataloader:
   # syn_bs: 48
   syn_bs: 24
   real_bs: 24
-  num_workers: 16
+  num_workers: 32
   shuffle: True
   drop_last: True
-  pin_memory: True
+  pin_memory: False
   use_fill_miss: True
   use_composed_img: False
   per_obj: ''
@@ -61,8 +61,15 @@ test:
   
 rd_seed: 1
 
-per_val: 50  # do the evaluation per per_val epochs 
-per_write: 20  # write down the info per per_write iterations
+per_val: 10  # do the evaluation per per_val epochs 
+per_write: 50  # write down the info per per_write iterations
+
+# 预训练模型配置（用于微调）
+pretrain:
+  use_pretrain: False  # 是否使用预训练模型
+  checkpoint_path: "log1/rgb_diffusion_pose/epoch_210.pth"  # 预训练模型路径
+  resume_training: False  # True: 继续训练（继承epoch号）; False: 重新开始（从epoch 1开始）
+  strict_load: False  # True: 严格匹配所有参数; False: 允许部分参数不匹配（推荐用于微调）
 
 text_condition:
   enable: False
