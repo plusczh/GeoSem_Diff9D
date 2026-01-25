@@ -1,0 +1,131 @@
+model_arch: diffusion
+rgb_backbone:
+  name: dinov3  # resnet18 | dinov2_* | dinov3
+  pretrained: True
+  pretrained_path: ""
+  local_repo: third_party/dinov3-main
+  hub_model: dinov3_vitl16
+  weights_path: checkpoints/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth
+  image_size: 224
+  feature_key: x_norm_clstoken
+  freeze: True
+freeze_world_enhancer: False
+data_mode: Real  # 只使用 Real 数据训练，可选: "Camera", "Real", "Camera+Real"
+
+optimizer:
+  name: AdamW  # ViT大模型推荐AdamW（更好泛化）
+  lr: 0.00001  # ViT从头训练标准lr
+  betas: [0.9, 0.999]  # 标准值，更稳定
+  eps: 0.00000001  # 1e-8
+  weight_decay: 0.0001  # 解耦权重衰减，控制过拟合
+
+lr_scheduler:
+  name: StepLR
+  step_size: 1
+  gamma: 0.5
+
+bn:
+  bn_momentum: 0.9
+  bn_decay: 0.5
+  decay_step: 4000
+  bnm_clip: 0.01
+
+max_epoch : 100
+num_mini_batch_per_epoch: 200
+# 学习率调度参数
+warmup_epochs: 5  # Warmup的epoch数（从头训练建议10，微调建议1-5）
+min_lr_ratio: 0.01  # 最小学习率比例（最小学习率 = base_lr * min_lr_ratio）
+
+num_category: 6
+num_prior: 1024
+
+loss:
+  gamma1: 1.0   # 旋转损失权重
+  gamma2: 1.0  # 平移损失权重（关键：增加平移权重）
+  gamma3: 1.0   # 尺度损失权重
+  use_nocs_supervision: True  # 是否启用 NOCS 监督
+  gamma_nocs_shape: 0.1  # NOCS 形状损失权重
+  nocs_loss_type: smoothl1  # NOCS 损失类型: smoothl1 或 chamfer
+
+train_dataset:
+  img_size: 192
+  sample_num: 1024
+  shift_range: 0.01
+  use_shape_aug: True
+  aug_bb_pro: 0.3
+  aug_rt_pro: 0.3
+  aug_bc_pro: 0.0
+  aug_pc_pro: 0.0
+  aug_pc_r: 0.002 # change 2mm on pc
+  aug_nl_pro: 0.0
+  depth_type: da3  # 明确指定使用dinov2深度
+
+train_dataloader:
+  # syn_bs: 48
+  syn_bs: 24
+  real_bs: 24
+  num_workers: 4
+  shuffle: True
+  drop_last: True
+  pin_memory: True
+  use_fill_miss: True
+  use_composed_img: False
+  per_obj: ''
+
+test:
+  img_size: 192
+  sample_num: 1024
+  depth_type: da3
+  test_path: 
+  # 视觉受限场景测试配置
+  # visual_constraint: 可选值:
+  #   - null/不设置: 正常测试（无视觉受限）
+  #   - 预设场景名称字符串:
+  #     - 'low_light_mild': 轻度暗光 (brightness=0.5)
+  #     - 'low_light_moderate': 中度暗光 (brightness=0.3)
+  #     - 'low_light_severe': 重度暗光 (brightness=0.1)
+  #     - 'occlusion_mild': 轻度遮挡 (ratio=0.15)
+  #     - 'occlusion_moderate': 中度遮挡 (ratio=0.3)
+  #     - 'occlusion_severe': 重度遮挡 (ratio=0.5)
+  #     - 'combined_moderate': 中度暗光+中度遮挡
+  #     - 'combined_severe': 重度暗光+重度遮挡
+  #   - 自定义配置字典: 见下方示例
+  visual_constraint: null
+  # 自定义视觉受限配置示例:
+  # visual_constraint:
+  #   low_light:
+  #     enable: true
+  #     brightness_factor: 0.3  # 亮度因子 (0.0-1.0)
+  #     gamma: 2.0              # gamma校正值
+  #     noise_level: 0.02       # 噪声水平
+  #   occlusion:
+  #     enable: true
+  #     occlusion_ratio: 0.3   # 遮挡面积比例
+  #     num_occlusions: 3      # 遮挡块数量
+  #     occlusion_type: 'rect' # 遮挡类型: rect/ellipse/random
+  #     occlusion_color: [0, 0, 0]  # 遮挡颜色 BGR 或 'random'
+  
+rd_seed: 1
+
+per_val: 20  # do the evaluation per per_val epochs 
+per_write: 50  # write down the info per per_write iterations
+
+# 预训练模型配置（用于微调）
+pretrain:
+  use_pretrain: True  # 是否使用预训练模型
+  checkpoint_path: "log1/rgb_diffusion_pose_fixed_pretrained_dinov3/best_model.pth"  # 预训练模型路径
+  resume_training: False  # True: 继续训练（继承epoch号）; False: 重新开始（从epoch 1开始）
+  strict_load: False  # True: 严格匹配所有参数; False: 允许部分参数不匹配（推荐用于微调）
+
+text_condition:
+  enable: True
+  clip_model: ViT-H-14
+  pretrained: laion2b_s32b_b79k
+  local_pretrained_path: /root/.cache/huggingface/hub/models--laion--CLIP-ViT-H-14-laion2B-s32B-b79K/snapshots/CLIP-ViT-H-14-laion2B-s32B-b79K//open_clip_pytorch_model.bin
+  embedding_dim: 1024
+  prompt_language: en
+  prompt_overrides: ""
+  default_prompt: "an unknown tabletop object"
+  dropout_prob: 0.1
+  device: cuda
+  fusion_mode: cross_attention  # 文本融合模式: concat (简单拼接+MLP) 或 cross_attention (交叉注意力)

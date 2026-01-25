@@ -38,34 +38,88 @@ class Solver(gorilla.solver.BaseSolver):
         self.iter = start_iter
         self.best_val_metric = -1.0 # Initialize best metric tracking
         
-        if cfg.get("freeze_world_enhancer", False):
-            self.optimizer = optim.Adam(filter(lambda p: p.requires_grad, self.model.parameters()), lr=cfg.optimizer.lr, weight_decay=cfg.optimizer.weight_decay)
+        # 配置优化器参数
+        params = filter(lambda p: p.requires_grad, self.model.parameters()) if cfg.get("freeze_world_enhancer", False) else self.model.parameters()
+        
+        # 获取优化器类型，兼容 "type" 和 "name" 两种配置方式，默认为 Adam
+        optimizer_type = cfg.optimizer.get("type", cfg.optimizer.get("name", "Adam")).lower()
+        lr = cfg.optimizer.lr
+        weight_decay = cfg.optimizer.get("weight_decay", 0.0)
+        
+        # 根据配置选择优化器
+        if optimizer_type == "adam":
+            # Adam 优化器
+            betas = cfg.optimizer.get("betas", (0.9, 0.999))
+            eps = cfg.optimizer.get("eps", 1e-8)
+            self.optimizer = optim.Adam(params, lr=lr, betas=betas, eps=eps, weight_decay=weight_decay)
+            self.logger.info(f"Using Adam optimizer: lr={lr}, betas={betas}, eps={eps}, weight_decay={weight_decay}")
+        
+        elif optimizer_type == "adamw":
+            # AdamW 优化器（带权重衰减修正）
+            betas = cfg.optimizer.get("betas", (0.9, 0.999))
+            eps = cfg.optimizer.get("eps", 1e-8)
+            self.optimizer = optim.AdamW(params, lr=lr, betas=betas, eps=eps, weight_decay=weight_decay)
+            self.logger.info(f"Using AdamW optimizer: lr={lr}, betas={betas}, eps={eps}, weight_decay={weight_decay}")
+        
+        elif optimizer_type == "sgd":
+            # SGD 优化器
+            momentum = cfg.optimizer.get("momentum", 0.9)
+            dampening = cfg.optimizer.get("dampening", 0)
+            nesterov = cfg.optimizer.get("nesterov", False)
+            self.optimizer = optim.SGD(params, lr=lr, momentum=momentum, dampening=dampening, 
+                                      weight_decay=weight_decay, nesterov=nesterov)
+            self.logger.info(f"Using SGD optimizer: lr={lr}, momentum={momentum}, nesterov={nesterov}, weight_decay={weight_decay}")
+        
+        elif optimizer_type == "rmsprop":
+            # RMSprop 优化器
+            alpha = cfg.optimizer.get("alpha", 0.99)
+            eps = cfg.optimizer.get("eps", 1e-8)
+            momentum = cfg.optimizer.get("momentum", 0)
+            self.optimizer = optim.RMSprop(params, lr=lr, alpha=alpha, eps=eps, 
+                                          weight_decay=weight_decay, momentum=momentum)
+            self.logger.info(f"Using RMSprop optimizer: lr={lr}, alpha={alpha}, momentum={momentum}, weight_decay={weight_decay}")
+        
         else:
-            self.optimizer = optim.Adam(self.model.parameters(), lr=cfg.optimizer.lr, weight_decay=cfg.optimizer.weight_decay)
+            raise ValueError(f"Unsupported optimizer type: {optimizer_type}. Supported types: adam, adamw, sgd, rmsprop")
 
-        self.lr_scheduler = optim.lr_scheduler.CyclicLR(self.optimizer, base_lr=1e-6, max_lr=1e-4,
-                                            step_size_up=cfg.max_epoch * cfg.num_mini_batch_per_epoch // 200, mode='triangular', cycle_momentum=False)
+        # self.lr_scheduler = optim.lr_scheduler.CyclicLR(self.optimizer, base_lr=1e-6, max_lr=1e-4,
+        #                                     step_size_up=cfg.max_epoch * cfg.num_mini_batch_per_epoch // 200, mode='triangular', cycle_momentum=False)
         
-        # # Fine-tuning 优化的学习率调度器
-        # total_steps = cfg.max_epoch * cfg.num_mini_batch_per_epoch
-        # warmup_steps = cfg.num_mini_batch_per_epoch * 10  # 延长warmup到10个epoch，更平滑
+        # Fine-tuning 优化的学习率调度器
+        total_steps = cfg.max_epoch * cfg.num_mini_batch_per_epoch
         
-        # # 创建warmup + cosine衰减的学习率调度器
-        # from torch.optim.lr_scheduler import LambdaLR
+        # 从配置中获取warmup和最小学习率设置
+        # warmup_epochs: warmup的epoch数 (默认5个epoch，微调时可适当减少)
+        warmup_epochs = cfg.get('warmup_epochs', 5)
+        warmup_steps = cfg.num_mini_batch_per_epoch * warmup_epochs
         
-        # def lr_lambda(current_step):
-        #     if current_step < warmup_steps:
-        #         # Warmup阶段：从0.1开始（而不是0），更平滑地启动
-        #         # 从 0.1 * lr 增长到 1.0 * lr
-        #         warmup_factor = 0.1 + 0.9 * float(current_step) / float(max(1, warmup_steps))
-        #         return warmup_factor
-        #     else:
-        #         # Cosine退火阶段：平滑降低到原学习率的1/10
-        #         progress = float(current_step - warmup_steps) / float(max(1, total_steps - warmup_steps))
-        #         # 从1.0降到0.1（保持在较小范围，适合fine-tuning）
-        #         return max(0.1, 0.5 * (1.0 + np.cos(np.pi * progress)))
+        # min_lr_ratio: 最小学习率占base_lr的比例 (默认0.01，即最小为base_lr的1%)
+        # 例如：base_lr=1e-4, min_lr_ratio=0.01 → 最小学习率=1e-6
+        min_lr_ratio = cfg.get('min_lr_ratio', 0.01)
         
-        # self.lr_scheduler = LambdaLR(self.optimizer, lr_lambda=lr_lambda)
+        # 创建warmup + cosine衰减的学习率调度器
+        from torch.optim.lr_scheduler import LambdaLR
+        
+        self.logger.info(f"Learning rate schedule: warmup_steps={warmup_steps} ({warmup_epochs} epochs), "
+                        f"min_lr_ratio={min_lr_ratio} (min_lr={lr*min_lr_ratio:.2e})")
+        
+        def lr_lambda(current_step):
+            if current_step < warmup_steps:
+                # Warmup阶段：从min_lr_ratio线性增长到1.0
+                # 修复：除以(warmup_steps-1)确保最后一步正好是1.0
+                if warmup_steps == 1:
+                    return 1.0
+                warmup_factor = min_lr_ratio + (1.0 - min_lr_ratio) * float(current_step) / float(warmup_steps - 1)
+                return min(warmup_factor, 1.0)  # 确保不超过1.0
+            else:
+                # 标准Cosine Annealing: 从1.0平滑降低到min_lr_ratio
+                # 公式: min + 0.5 * (max - min) * (1 + cos(π * progress))
+                progress = float(current_step - warmup_steps) / float(max(1, total_steps - warmup_steps))
+                cosine_factor = min_lr_ratio + 0.5 * (1.0 - min_lr_ratio) * (1.0 + np.cos(np.pi * progress))
+                return max(cosine_factor, min_lr_ratio)  # 确保不低于最小值
+        
+        # 关键修复：设置last_epoch，确保从正确的步数开始
+        self.lr_scheduler = LambdaLR(self.optimizer, lr_lambda=lr_lambda, last_epoch=self.iter - 1)
 
 
         bnm_lmbd = lambda it: max(cfg.bn.bn_momentum*cfg.bn.bn_decay**(int(it / cfg.bn.decay_step)), cfg.bn.bnm_clip)
@@ -83,8 +137,12 @@ class Solver(gorilla.solver.BaseSolver):
             for key, value in dict_info_train.items():
                 if 'loss' in key:
                     dict_info['train_'+key] = value
+            
+            # 添加当前学习率到epoch总结
+            current_lr = self.optimizer.param_groups[0]['lr']
+            dict_info['learning_rate'] = current_lr
 
-            if self.epoch % 20 == 0:
+            if self.epoch % 50 == 0:
                 ckpt_path = os.path.join(
                     self.cfg.log_dir, 'epoch_' + str(self.epoch) + '.pth')
                 gorilla.solver.save_checkpoint(
@@ -99,9 +157,15 @@ class Solver(gorilla.solver.BaseSolver):
                 prefix = 'Eval Epoch {} - '.format(self.epoch)
                 write_info = self.get_logger_info(prefix, dict_info=dict_info_eval)
                 self.logger.warning(write_info)
+                
+                # Write evaluation metrics to TensorBoard with current epoch as step
+                if self.tb_writer.writer is not None:
+                    for key, value in dict_info_eval.items():
+                        self.tb_writer.writer.add_scalar(f'eval_{key}', float(value), self.epoch)
+                    self.tb_writer.writer.flush()  # Ensure data is written immediately
 
-            if self.epoch % 100 == 0:
-                self.lr_scheduler = optim.lr_scheduler.CyclicLR(self.optimizer, base_lr=0.8 ** (self.epoch/100) * 1e-6, max_lr=0.8 ** (self.epoch/100) * 1e-4, step_size_up=1000 * 2000 // 200, mode='triangular', cycle_momentum=False)
+            # if self.epoch % 100 == 0:
+            #     self.lr_scheduler = optim.lr_scheduler.CyclicLR(self.optimizer, base_lr=0.8 ** (self.epoch/100) * 1e-6, max_lr=0.8 ** (self.epoch/100) * 1e-4, step_size_up=1000 * 2000 // 200, mode='triangular', cycle_momentum=False)
 
             prefix = 'Epoch {} - '.format(self.epoch)
             write_info = self.get_logger_info(prefix, dict_info=dict_info)
@@ -148,12 +212,6 @@ class Solver(gorilla.solver.BaseSolver):
         for syn_data, real_data in data_iterator:
             data_time = time.time()-end
 
-            if self.lr_scheduler is not None:
-                self.lr_scheduler.step(self.iter)
-
-            if self.bnm_scheduler is not None:
-                self.bnm_scheduler.step(self.iter)
-
             self.optimizer.zero_grad()
             loss, dict_info_step = self.step(syn_data, real_data, mode)
             forward_time = time.time()-end-data_time
@@ -161,6 +219,13 @@ class Solver(gorilla.solver.BaseSolver):
             loss.backward()
             self.optimizer.step()
             backward_time = time.time() - end - forward_time-data_time
+            
+            # 关键修复：scheduler.step() 必须在 optimizer.step() 之后调用
+            if self.lr_scheduler is not None:
+                self.lr_scheduler.step()
+
+            if self.bnm_scheduler is not None:
+                self.bnm_scheduler.step(self.iter)
 
             dict_info_step.update({
                 'T_data': data_time,
@@ -171,7 +236,7 @@ class Solver(gorilla.solver.BaseSolver):
             self.log_buffer.update(dict_info_step)
             
             # Free memory periodically to prevent cache buildup
-            if i % 50 == 0:  # 每50次迭代清理一次，更频繁
+            if i % 100 == 0:  # 每50次迭代清理一次，更频繁
                 torch.cuda.empty_cache()
                 # 清理Python的内存碎片
                 import gc
@@ -258,37 +323,25 @@ class Solver(gorilla.solver.BaseSolver):
         mode = 'eval'
         self.model.eval()
         
-        # Track metrics
-        all_losses = []
+        # Import the same loss function used in training
+        from model.losses import PoseDis
         
-        # We only run a subset of evaluation to save time during training, or full set?
-        # Let's run full set since per_val is 10 epochs.
+        # Get loss weights from config (same as training)
+        # These should match the weights in SupervisedLoss
+        weight_r = self.cfg.loss.get('gamma1', 1.0)
+        weight_t = self.cfg.loss.get('gamma2', 10.0)
+        weight_s = self.cfg.loss.get('gamma3', 1.0)
         
-        # Reuse test_func logic but adapted for online evaluation without saving all pkls
-        # Actually, for quick validation, we might just want to check the loss on the test set if possible?
-        # But the test set doesn't have the same GT format for loss computation easily (it uses TestDataset).
-        # TestDataset returns 'gt_class_ids', 'gt_bboxes', etc. but not 'gt_s', 'gt_t', 'gt_R' in the same format as TrainingDataset.
-        # Wait, TestDataset DOES return 'gt_RTs' etc.
-        # Let's look at TestDataset.__getitem__:
-        # ret_dict['gt_RTs'] = torch.tensor(data['gt_RTs'])
-        # It does NOT return 'gt_s', 'gt_t' decomposed for the loss function directly?
-        # The loss function needs: 'pred_size1', 'pred_translation1', 'pred_rotation1', 'delta_size0'...
-        # Our loss function is `SupervisedLoss` which takes `end_points` from the model.
-        # But `model(inputs)` in eval mode (no training) returns `pred_size`, `pred_translation`, `pred_rotation` (final), not deltas.
-        # And `SupervisedLoss` computes loss on DELTAS? No, let's check SupervisedLoss.
-        # SupervisedLoss uses `PoseDis(s0, t0, R0, s1, t1, R1)` -> deltas vs predicted deltas?
-        
-        # Actually, `test_func` in solver.py does prediction.
-        # To compute meaningful metrics (Accuracy/IoU) we should use `evaluation_utils.evaluate`.
-        # But that requires saving files.
-        # Let's implement a simplified metric loop here: Mean Translation Error, Mean Rotation Error.
-        
-        trans_errs = []
-        rot_errs = []
+        # Calculate validation loss on eval dataset
+        # In eval mode, model outputs final predictions (not deltas like in training)
+        # So we compute: PoseDis(pred_s, pred_t, pred_R, gt_s, gt_t, gt_R)
+        # This uses the SAME metric as training, just comparing final outputs instead of deltas
+        val_losses = []
         
         with torch.no_grad():
-            for i, data in enumerate(tqdm(self.dataloaders["eval"], desc="Evaluating")):
-                if 'rgb' not in data: continue
+            for i, data in enumerate(tqdm(self.dataloaders["eval"], desc="Computing Val Loss")):
+                if 'rgb' not in data: 
+                    continue
                 
                 inputs = {
                     'rgb': data['rgb'][0].cuda(),
@@ -298,55 +351,67 @@ class Solver(gorilla.solver.BaseSolver):
                 if 'text_emb' in data:
                     inputs['text_emb'] = data['text_emb'][0].cuda()
                 
-                # Model forward
+                # Model forward (outputs final predictions in eval mode)
                 end_points = self.model(inputs)
                 
-                pred_t = end_points['pred_translation']
-                pred_R = end_points['pred_rotation']
-                pred_s = end_points['pred_size'] # normalized size?
+                pred_t = end_points['pred_translation']  # (N, 3)
+                pred_R = end_points['pred_rotation']  # (N, 3, 3)
+                pred_s = end_points['pred_size']  # (N, 3)
                 
-                # GT handling
-                # TestDataset provides 'gt_RTs' (N, 4, 4) and 'gt_scales' (N, 3)
-                # We need to match predictions to GT.
-                # The `test_func` logic uses `compute_3d_matches_for_each_gt` later.
-                # For simple online validation, let's just calculate loss if possible?
-                # No, loss requires diffusion steps.
-                # Let's just compute simple errors for matched instances if instance count matches.
+                # GT handling - TestDataset provides 'gt_RTs' (N, 4, 4) and 'gt_scales' (N, 3)
+                # Convert to the format expected by PoseDis
+                gt_RTs = data['gt_RTs'][0].cuda()  # (N_gt, 4, 4)
+                gt_scales = data['gt_scales'][0].cuda()  # (N_gt, 3)
                 
-                gt_RTs = data['gt_RTs'][0].numpy() # (N_gt, 4, 4)
-                gt_scales = data['gt_scales'][0].numpy()
-                gt_class_ids = data['gt_class_ids'][0].numpy()
+                # For validation loss monitoring, match predictions to GT by order
+                # (In full evaluation, matching is done by IoU, but for loss it's OK to use order)
+                n_instances = min(pred_t.shape[0], gt_RTs.shape[0])
                 
-                pred_class_ids = data['pred_class_ids'][0].numpy() # These are from mask-rcnn
-                
-                # We can't easily run full evaluation script inside the loop without dumping files.
-                # For now, let's just return a placeholder or run a minimal check.
-                # Ideally, we should call `test_func` logic but writing to a temp dir.
-                pass
+                if n_instances > 0:
+                    # Extract GT components
+                    gt_t = gt_RTs[:n_instances, :3, 3]  # (N, 3)
+                    gt_R = gt_RTs[:n_instances, :3, :3]  # (N, 3, 3)
+                    gt_s = gt_scales[:n_instances]  # (N, 3)
+                    
+                    # Normalize GT rotation matrix (remove scale component)
+                    scale_norms = torch.norm(gt_s, dim=1, keepdim=True).unsqueeze(2)  # (N, 1, 1)
+                    gt_R_normalized = gt_R / scale_norms
+                    gt_s_normalized = gt_s / torch.norm(gt_s, dim=1, keepdim=True)
+                    
+                    # Use the same PoseDis function as training with same weights
+                    loss = PoseDis(
+                        pred_s[:n_instances], pred_t[:n_instances], pred_R[:n_instances],
+                        gt_s_normalized, gt_t[:n_instances], gt_R_normalized,
+                        weight_r=weight_r, weight_t=weight_t, weight_s=weight_s
+                    )
+                    val_losses.append(loss.item())
 
-        # Return empty dict for now to avoid crash, 
-        # or we can actually call test_func with a temp dir
+        # Calculate average validation loss (same computation as training loss)
+        val_loss = np.mean(val_losses) if val_losses else 0.0
+        
+        self.logger.info(f"Validation Loss: {val_loss:.5f} (using PoseDis with weights: R={weight_r}, T={weight_t}, S={weight_s})")
+
+        # Run standard test function for detailed evaluation
         temp_save_path = os.path.join(self.cfg.log_dir, f'eval_temp_epoch_{self.epoch}')
         if not os.path.exists(temp_save_path):
             os.makedirs(temp_save_path)
             
-        # Run standard test function
         from solver import test_func
         test_func(self.model, self.dataloaders["eval"], temp_save_path)
         
         # Run evaluation
         from evaluation_utils import evaluate
-        # evaluate returns metrics now
         iou_3d_aps, pose_aps = evaluate(temp_save_path, self.logger)
         
-        # Calculate metric for best model selection (e.g. 3D IoU @ 25)
-        # iou_3d_aps shape: (num_classes+1, num_iou_thres)
-        # iou_thres_list was [0.00, 0.01, ..., 1.00], so 0.25 is index 25
-        current_metric = iou_3d_aps[-1, 25] * 100 # Convert to percentage
+        # Calculate metric for best model selection using 10 degree, 10cm
+        # pose_aps shape: (num_classes+1, num_degree_thres, num_shift_thres)
+        # degree_thres_list = list(range(0, 61, 1)), so 10 degree is index 10
+        # shift_thres_list = [i / 2 for i in range(21)], so 10cm is index 20
+        current_metric = pose_aps[-1, 10, 20] * 100  # Convert to percentage
         
         if current_metric > self.best_val_metric:
             self.best_val_metric = current_metric
-            self.logger.warning(f"New best model found! 3D IoU @ 25: {self.best_val_metric:.2f}")
+            self.logger.warning(f"New best model found! 10 degree, 10cm: {self.best_val_metric:.2f}")
             best_ckpt_path = os.path.join(self.cfg.log_dir, 'best_model.pth')
             gorilla.solver.save_checkpoint(
                 model=self.model, filename=best_ckpt_path, optimizer=self.optimizer, 
@@ -360,7 +425,11 @@ class Solver(gorilla.solver.BaseSolver):
         except Exception as e:
             self.logger.warning(f"Failed to clean up temp files: {e}")
         
-        return {'iou_25': current_metric}
+        # Return metrics for logging and TensorBoard
+        return {
+            'loss_val': val_loss,
+            'pose_10deg_10cm': current_metric
+        }
 
         # for i, data in enumerate(self.dataloaders["eval"]):
         #     with torch.no_grad():
@@ -503,7 +572,8 @@ class Solver(gorilla.solver.BaseSolver):
             raise ValueError("No data available for training step!")
 
         if mode == 'train':
-            dict_info['lr'] = self.lr_scheduler.get_lr()[0]
+            # 直接从optimizer获取当前实际学习率（最可靠的方法）
+            dict_info['lr'] = self.optimizer.param_groups[0]['lr']
 
         return loss_all, dict_info
 
@@ -559,8 +629,13 @@ class Solver(gorilla.solver.BaseSolver):
         info = prefix
         for key, value in dict_info.items():
             if 'T_' in key:
+                # 时间类指标：3位小数
                 info = info + '{}: {:.3f}\t'.format(key, value)
+            elif 'lr' in key or 'learning_rate' in key:
+                # 学习率：8位小数，便于观察细微变化
+                info = info + '{}: {:.8f}\t'.format(key, value)
             else:
+                # 其他指标（loss等）：5位小数
                 info = info + '{}: {:.5f}\t'.format(key, value)
 
         return info

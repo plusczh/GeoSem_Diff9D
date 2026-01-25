@@ -2,3 +2,4 @@ data/
 log1/
 *.pyc
 third_party/
+weights/

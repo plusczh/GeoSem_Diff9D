@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -8,6 +6,42 @@ import cv2
 import numpy as np
 import torch
 import torch.nn.functional as F
+
+
+# ==================== 配置参数 ====================
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# 数据集: "Real" 或 "CAMERA"
+DATASET = "CAMERA"
+
+# 模式: "train" 或 "test"
+MODE = "train"
+
+# 模型名称，可选: metric3d_vit_small, metric3d_vit_large, metric3d_vit_giant2,
+#               metric3d_convnext_tiny, metric3d_convnext_large
+MODEL_NAME = "metric3d_vit_large"
+
+# 推理设备
+DEVICE = "cuda"
+
+# 生成的深度文件后缀
+SUFFIX = "_metric3d_depth.npy"
+
+# 相机焦距 (fx)，用于将 canonical depth 转换为 metric scale
+FX = 591.0125
+
+# 是否跳过已存在的深度文件
+SKIP_EXISTING = True
+# =================================================
+
+# 根据 DATASET 和 MODE 自动生成路径
+DATA_ROOT = REPO_ROOT / "data" / DATASET
+if MODE == "train":
+    LIST_FILE = DATA_ROOT / "train_list_all.txt"
+elif MODE == "test":
+    LIST_FILE = DATA_ROOT / "test_list_all.txt"
+else:
+    raise ValueError(f"Invalid MODE: {MODE}. Must be 'train' or 'test'")
 
 
 MEAN = np.array([123.675, 116.28, 103.53], dtype=np.float32)
@@ -21,56 +55,6 @@ MODEL_SPECS = {
     "metric3d_convnext_tiny": (544, 1216),
     "metric3d_convnext_large": (544, 1216),
 }
-
-
-def parse_args():
-    parser = argparse.ArgumentParser(
-        description="Generate metric depth npy files with Metric3D v2."
-    )
-    repo_root = Path(__file__).resolve().parents[1]
-    default_real_root = repo_root / "data" / "Real"
-    default_list = default_real_root / "train_list_all.txt"
-
-    parser.add_argument(
-        "--list-file",
-        type=Path,
-        default=default_list,
-        help="Path to a txt file containing relative image prefixes (e.g. train/scene_1/0000).",
-    )
-    parser.add_argument(
-        "--data-root",
-        type=Path,
-        default=default_real_root,
-        help="Root directory that contains the Real dataset folders.",
-    )
-    parser.add_argument(
-        "--model",
-        type=str,
-        default="metric3d_vit_large",
-        choices=list(MODEL_SPECS.keys()),
-        help="Metric3D hub model name.",
-    )
-    parser.add_argument(
-        "--device", type=str, default="cuda", help="Device used for inference."
-    )
-    parser.add_argument(
-        "--suffix",
-        type=str,
-        default="_metric3d_depth.npy",
-        help="Suffix for the generated depth files.",
-    )
-    parser.add_argument(
-        "--fx",
-        type=float,
-        default=591.0125,
-        help="Camera focal length (fx) for converting canonical depth to metric scale.",
-    )
-    parser.add_argument(
-        "--skip-existing",
-        action="store_true",
-        help="Skip frames that already contain the target depth npy.",
-    )
-    return parser.parse_args()
 
 
 def prepare_image(image, input_size):
@@ -121,28 +105,28 @@ def load_metric3d_model(repo_path, model_name, device):
 
 
 def main():
-    args = parse_args()
-    repo_root = Path(__file__).resolve().parents[1]
-    metric3d_repo = repo_root / "third_party" / "Metric3D"
-    device = torch.device(args.device)
+    metric3d_repo = REPO_ROOT / "third_party" / "Metric3D"
+    device = torch.device(DEVICE)
 
-    if args.model not in MODEL_SPECS:
-        raise ValueError(f"Unsupported model {args.model}")
-    input_size = MODEL_SPECS[args.model]
+    if MODEL_NAME not in MODEL_SPECS:
+        raise ValueError(f"Unsupported model {MODEL_NAME}")
+    input_size = MODEL_SPECS[MODEL_NAME]
 
-    model = load_metric3d_model(metric3d_repo, args.model, device)
+    model = load_metric3d_model(metric3d_repo, MODEL_NAME, device)
 
-    with open(args.list_file, "r") as f:
+    with open(LIST_FILE, "r") as f:
         img_list = [line.strip() for line in f if line.strip()]
 
-    print(f"Loaded {len(img_list)} entries from {args.list_file}")
+    print(f"Dataset: {DATASET}, Mode: {MODE}")
+    print(f"Depth suffix: {SUFFIX}")
+    print(f"Found {len(img_list)} images to process\n")
 
     for idx, rel_path in enumerate(img_list):
-        base_path = args.data_root / rel_path
+        base_path = DATA_ROOT / rel_path
         color_path = base_path.with_name(base_path.name + "_color.png")
-        save_path = base_path.with_name(base_path.name + args.suffix)
+        save_path = base_path.with_name(base_path.name + SUFFIX)
 
-        if args.skip_existing and save_path.exists():
+        if SKIP_EXISTING and save_path.exists():
             print(f"[{idx+1}/{len(img_list)}] Skip existing {rel_path}")
             continue
 
@@ -164,17 +148,17 @@ def main():
         depth = remove_padding_and_resize(
             pred_depth, pads, original_hw
         ).squeeze(0)
-        depth = depth * (args.fx / CANONICAL_FOCAL)
+        depth = depth * (FX / CANONICAL_FOCAL)
         depth_np = depth.cpu().numpy()[None, None, :, :]
 
         np.save(str(save_path), depth_np)
         try:
-            rel_path = save_path.relative_to(repo_root)
+            display_path = save_path.relative_to(REPO_ROOT)
         except ValueError:
-            rel_path = save_path
-        print(f"[{idx+1}/{len(img_list)}] Saved metric depth to {rel_path}")
+            display_path = save_path
+        print(f"[{idx+1}/{len(img_list)}] Saved metric depth to {display_path}")
 
-    print("Metric3D depth generation completed.")
+    print(f"\n✅ Metric3D depth generation completed for {DATASET}/{MODE}!")
 
 
 if __name__ == "__main__":

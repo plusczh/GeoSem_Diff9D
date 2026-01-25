@@ -1,0 +1,1302 @@
+xx xx 年 第 xx 卷 第 x 期
+
+http://www.c-s-a.org.cn
+
+计 算 机 系 统 应 用
+
+①
+
+基于几何语义扩散的开放词汇单目 9D 位姿估计
+xxx1, xxx2
+(楚雄师范学院 信息科学与技术学院, 楚雄 675000)
+(中国科学院 空间目标与碎片观测研究中心, 南京 210008)
+通讯作者: 王恩达, E-mail: wangenda@163.com
+1
+2
+
+要: 针对单目类别级 9D 位姿估计中存在的尺度模糊、未见类别泛化难及视觉受限场景下鲁棒性差等问
+题，提出基于几何语义扩散的开放词汇估计方法 GeoSem-Diff9D。该方法利用语言信息的环境不变性弥补
+单目视觉局限：首先，引入 Depth Anything V3 进行零样本度量深度估计，恢复物理尺度几何点云以解决尺
+度模糊；其次，设计全对称交叉注意力机制，以 CLIP 文本为语义锚点对齐视觉与几何特征，在光照剧变或
+遮挡下仍能维持特征语义一致性；最后，构建 NOCS 辅助监督的条件扩散网络逐步恢复精确位姿。实验表
+明，该方法在 REAL275 闭集基准上以 29.4% 的10∘ , 10��精度优于现有单目最先进方法，在 OO3D-9D 开放
+词汇基准未见类别上达到了 21.5% 的 Abs 5∘ , 5cm 精度；在暗光和遮挡场景下，性能跌幅相比基线减少 45%以
+上，显著提升了鲁棒性。
+摘
+
+关键词: 9D 位姿估计; 开放词汇; 单目视觉; 扩散模型; 语义锚点; NOCS
+
+引用格式: 王恩达,王恩旺.运动目标检测中的光流扰动效应.计算机系统应用,xxxx,xx(x):x–x. http://www.c-s-a.org.cn/1003-3254/xxxx.html
+
+Open-Vocabulary Monocular 9D Pose Estimation via Geometric-Semantic Diffusion
+WANG En-Da1, WANG En-Wang2
+1
+2
+
+(Information Science and Technology Academy, Chuxiong Normal University, Chuxiong 675000, China)
+(The Center for Space and Debris Observation, Chinese Academy of Sciences, Nanjing 210008, China)
+
+Abstract: To address scale ambiguity, poor generalization to unseen categories, and fragility in visually constrained
+
+scenarios in monocular category-level 9D pose estimation, this paper proposes an open-vocabulary framework
+named GeoSem-Diff9D. The method leverages the environmental invariance of linguistic semantics to compensate
+for visual limitations. Firstly, Depth Anything V3 is utilized for zero-shot metric depth estimation to recover
+geometric point clouds with physical scales. Secondly, a Symmetric Cross-Attention mechanism is designed
+using CLIP text features as semantic anchors to align multi-modal features, ensuring consistency even under
+drastic lighting changes or occlusions. Finally, a conditional diffusion network with NOCS auxiliary supervision is
+constructed to progressively recover the 9D pose. Experimental results demonstrate that the proposed method
+outperforms state-of-the-art monocular methods on the REAL275 benchmark with 29.4% accuracy ( 10∘ , 10�� )
+and achieves 21.5% accuracy (5∘ , 5��) on unseen categories in the OO3D-9D benchmark. Notably, robustness is
+
+significantly enhanced, with performance degradation in low-light and occluded scenarios reduced by
+over 45% compared to baselines.
+
+Key words: 9D pose estimation; open-vocabulary; monocular vision; diffusion model; semantic anchor; NOCS
+
+Special Issue 专论·综述 1
+
+计 算 机 系 统 应 用
+
+http://www.c-s-a.org.cn
+
+xx xx 年 第 xx 卷 第 x 期
+
+9 自由度（9D）物体位姿估计（包含 3D 旋转、
+3D 平移和 3D 尺寸）是机器人实现灵巧抓取、增强现
+实以及 3D 场景理解的核心任务[1]。相比于实例级方法
+依赖精确 CAD 模型，类别级方法旨在处理同一类别内
+的未知实例[2]。然而，随着非结构化场景需求的增加，
+传统的单目类别级方法面临三大严峻挑战：
+1. 闭集限制：现有方法（如 MonoDiff9D[3]）通常
+仅能在预定义的训练类别上工作，无法泛化至未在训
+练集中定义的新类别。
+2. 视觉受限场景的低鲁棒性：单目位姿估计高度
+依赖 RGB 图像质量。在光照不足、强阴影或物体严
+重遮挡的情况下，图像纹理特征会显著退化，进而导
+致由其恢复的深度和点云几何特征也随之失效，最终
+导致估计失败。
+3. 单目尺度模糊：由于缺乏深度传感器，单目视
+觉本质上难以恢复物体的绝对物理尺度。
+针对上述问题，本文提出一种基于几何语义扩散
+
+图 1 GeoSem-Diff9 使用语义锚定几何，解决开放词汇
+单目 9D 位姿估计难题
+
+移（� ∈ ℝ3 ）以及 3D 尺寸（S∈ℝ3 ）。与实例级 6D
+位姿估计不同，类别级 9D 估计的核心挑战在于处理
+
+的开放词汇单目 9D 位姿估计方法（GeoSem-Diff9D）。
+
+同一类别内未见过的物体实例，并准确恢复其物理尺
+
+本文认为，语言是一种独立于环境光照和物理遮挡的
+
+度。
+
+高层语义先验。例如，无论一张图片中的“杯子”多
+
+1.1 类别级物体位姿估计
+
+么模糊或黑暗，只要我们已知它是“杯子”，其圆柱
+
+与依赖精确 CAD 模型的实例级（Instance-Level）
+
+形的几何拓扑结构就是确定的。基于此，本文的主要
+
+方法不同，类别级方法旨在处理同一类别内（如“杯
+
+贡献如下：
+
+子”类）形状各异的未知实例。Wang 等人[6]提出的归
+
+1. 引入度量几何先验：利用 Depth Anything V3[4]
+
+一化物体坐标空间（NOCS）是该领域的奠基性范式。
+
+进行零样本度量深度估计，获取高质量物理点云，从
+
+该方法通过回归物体像素到规范化 3D 空间的坐标映
+
+物理层面解决单目尺度模糊问题。
+
+射，利用 Umeyama 算法与 RANSAC 求解 9D 位姿。
+
+2. 全对称交叉注意力：提出一种抗干扰的多模态
+
+早 期 的 工 作 主 要 基 于 RGB-D 数 据 。 SPD[7] 和
+
+特征融合机制。通过在几何点云与视觉图像的特征提
+
+DualPoseNet[8]引入了形状先验变形机制和双分支姿态
+
+取分支中同时引入 CLIP[5]文本特征，利用文本作为语
+
+网络，通过显式重建规范形状来提升精度。然而，深
+
+义锚点。即使在视觉和几何特征双重受损的情况下，
+
+度传感器的依赖限制了其在移动端等轻量化场景的应
+
+网络仍能通过文本提示恢复出正确的物体结构特征，
+
+用。
+
+极大地提升了模型在复杂环境下的鲁棒性。
+3. 扩散模型与 NOCS[6]辅助监督：将位姿估计建
+模为条件扩散过程，并引入 NOCS 预测作为辅助监督，
+
+与此同时，为应对复杂场景下的遮挡与光照挑战，
+针对 6D 位姿的架构改进也为 9D 任务提供了重要参考。
+代表性工作包括：利用 CBAM 注意力模块增强跳跃连
+
+增强模型对物体规范空间的理解。
+
+接特征的抗遮挡能力[9]，采用 RGB 与点云双向交互策
+
+1
+
+相关工作
+
+略实现多模态特征互补[10]，以及基于混合空洞卷积与
+
+本节主要回顾类别级 9D 物体位姿估计
+
+残差注意力设计的细化网络以提升最终精度[11]。
+
+（Category-Level 9D Object Pose Estimation）的发展历
+
+针对单目 RGB 设定，任务变得极具挑战性，因为
+
+程与最新进展，重点讨论基于 NOCS 的几何范式、生
+
+缺乏绝对深度导致了严重的尺度模糊。早期的单目方
+
+成式扩散模型以及开放词汇感知方法。9D 位姿估计旨
+在预测刚体在空间中的 3D 旋转（� ∈ ��(3)）、3D 平
+2 专论·综述 Special Issue
+
+法如 Mesh R-CNN[12]试图通过体素或网格重建来恢复
+位姿，但计算开销巨大。近年来，MonoDiff9D[3]尝试
+
+xx xx 年 第 xx 卷 第 x 期
+
+http://www.c-s-a.org.cn
+
+计 算 机 系 统 应 用
+
+利用 DINOv2[13]估计相对深度来辅助单目推理，但然
+
+感知。这些工作确立了以跨模态特征对齐和大模型先
+
+而，DINOv2 仅能提供不具备物理单位的相对几何关
+
+验注入为核心的技术范式，使得模型能够摆脱闭集标
+
+系，导致模型在恢复物体绝对物理尺寸时仍存在显著
+
+签的束缚，处理任意类别的物体。
+
+偏差，且该方法主要局限于预定义的闭集类别。
+
+除了语义先验，几何先验对单目任务同样至关重
+
+1.2 基于扩散模型的生成式 9D 位姿估计
+
+要 。 随 着 Depth Anything V1/V2 以 及 最 新 的 Depth
+
+近年来，位姿估计逐渐从直接回归转向条件生成
+
+Anything V3[4]系列模型的发布，单目图像的零样本度
+
+范式。相比于回归方法容易收敛到平均值的缺陷，扩
+
+量深度估计成为可能。本文方法 GeoSem-Diff9D 的独
+
+散模型具有两大显著优势：一是能够精确建模位姿空
+
+特之处在于：首次同时将 Depth Anything V3 提供的
+
+间的多模态分布，有效解决对称物体和遮挡带来的歧
+
+度量几何先验与 CLIP 提供的语义先验统一在扩散框
+
+义性；二是倾向于学习几何流形而非表面纹理，因此
+
+架中，互补地解决了尺度模糊与语义对齐问题。
+
+在仅使用合成数据训练时，仍能展现出优异的域泛化
+
+2
+
+GeoSem-Diff9D 的整体架构如图 1 所示，包含三
+
+（Sim-to-Real）的迁移学习能力。
+Diff9D
+
+和 MonoDiff9D 是该方向的代表性工作。
+
+[14]
+
+本文方法
+
+[3]
+
+个核心阶段：单目几何恢复与特征提取、全对称多模
+
+它们基于去噪扩散概率模型（DDPM[15]）框架，将 9D
+
+态特征交互、以及基于 NOCS 辅助的扩散位姿生成。
+
+位姿的预测建模为从高斯噪声中逐步恢复真实位姿分
+
+给定单目 RGB 图像 ���� 和目标物体的文本描述
+
+布的过程。Diff9D 通过建模位姿数据的均匀分布，有
+效缓解了合成数据与真实场景之间的域差距，实现了
+仅利用渲染合成数据训练即可在真实机器人抓取场景
+中保持最先进性能。此外，为了满足实时性需求，
+MonoDiff9D 集 成 了 DDIM （ Denoising Diffusion
+Implicit Model）
+
+[16]
+
+采样策略，将逆扩散过程压缩至 3
+
+�，系统首先利用 Grounding DINO[21]结合 SAM[22]进行
+开放词汇的目标检测与分割，获取目标区域掩码 M；
+
+接着实验内容补充噪声去噪为预测的 9D 位姿�9� =
+{�, �, �}。
+
+2.1 单目几何恢复
+
+单目位姿估计的核心难点在于尺度的恢复。
+
+步，实现了近实时的推理速度。本文沿用了这一高效
+
+MonoDiff9D[3]使用 DINOv2[13]估计相对深度，导致物
+
+生成范式，但在条件编码阶段引入了更强的几何约束。
+
+理尺寸预测不准。本文采用 Depth Anything V3[4]，该
+
+与现有方法仅将 NOCS 作为中间回归目标不同，本文
+
+模型在大规模无标签数据上训练，具备极强的零样本
+
+在扩散过程中引入 NOCS 辅助监督，显式引导去噪网
+
+度量深度估计能力。
+给定输入图像 � ∈ ℝ�×�×3 ，首先利用 Grounding
+
+络学习规范空间的几何结构。
+1.3 开放词汇与视觉基础模型
+
+DINO 结合 SAM 获取目标掩码�。然后基于该掩码利
+
+为了打破固定类别的限制，研究者开始探索利用
+在大规模互联网数据上预训练的基础模型来实现开放
+词汇感知。CLIP 通过对比学习将图像和文本映射到共
+
+用 Depth Anything V3 预测度量深度图�，结合相机内
+参�，通过反投影得到观测点云����：
+���� = �−1 (� ⊙ �, �)
+
+享的潜在特征空间。其核心机制是利用文本嵌入作为
+
+该点云提供了物体在相机坐标系下的绝对位置和
+
+动态分类权重，无需针对特定类别微调，仅凭特征相
+
+几何结构，是后续位姿估计的物理基准。
+
+似度即可实现对未见类别的零样本迁移。
+
+2.2 多模态特征提取
+
+在此基础上，OV9D
+
+[17]
+
+结合 Stable Diffusion
+
+[18]
+
+和
+
+VQ-VAE[19]，利用 CLIP 文本特征引导扩散模型生成归
+一化物体坐标（NOCS）图。其特点在于充分挖掘了预
+训练模型中的视觉-语义生成先验，实现了从文本描述
+到规范化几何形状的推理。Pov9D[20]则侧重于 3D 点云
+模态，设计了跨模态网络将几何特征映射到 CLIP 语义
+空间。该方法利用不同类别在拓扑结构上的差异（即
+几何-语义一致性），实现了基于形状特征的开放词汇
+
+为了构建鲁棒的特征空间，我们提取三种模态特
+征：
+1. 几 何 特 征 ( ���� ) ： 将 ���� 降 采 样 至 � 点 ， 经
+
+PointNet++[23]提取逐点几何特征���� ∈ ℝ�×� 。注意：
+在暗光环境下，深度估计噪声较大，此特征可能含有
+畸变。
+
+2. 视 觉 特 征 ( ���� ) ： 将 裁 剪 后 的 物 体 图 像 输 入
+
+DINOv3 (ViT-L/14)[24] ， 提 取 Patch Token 特 征 ���� ∈
+
+Special Issue 专论·综述 3
+
+http://www.c-s-a.org.cn
+
+计 算 机 系 统 应 用
+
+xx xx 年 第 xx 卷 第 x 期
+
+ℝ�×� 。
+
+图 2 GeoSem-Diff9D 整体算法流程图
+3.文本特征(����� )：利用冻结的 CLIP Text Encoder
+
+将物体类别的文本描述（如 " 马克杯"）编码为全局
+�
+
+特征����� 在 Attention 机制中扮演了语义锚点的角色。
+由于 CLIP 文本特征与 DINOv3 视觉特征在预训练空间
+
+文本嵌入����� ∈ ℝ 。这是全系统中最稳定的特征源，
+不受视觉环境影响。
+
+对齐，即使图像特征模糊，网络仍能依据����� 检索到
+
+2.3 全对称交叉注意力
+
+最终，我们将交互后的两路特征与原始文本特征、
+
+为了应对视觉受限带来的特征失效问题，本文设
+
+时间步编码进行显式拼接，生成最终的条件向量�� ：
+�� = ������(����������(�����
+��� ),
+
+计了全对称交叉注意力机制
+
+[25,26]
+
+。将文本特征����� 同
+
+时注入到两个特征分支中，作为共同的语义校准信号。
+几何特征分支：以几何特征����为 Query，查询“视
+
+相关的视觉模式，从而维持特征表示的语义一致性。
+
+����������(�����
+��� ), ����� , ����� )
+
+显式拼接����� 构建了双重保险，防止深层网络在
+
+觉+文本”的联合特征。这使得点云能够利用纹理细节
+
+极度噪声下发生语义漂移。
+
+和语义概念来补全几何结构。构建混合键值库���� =
+
+2.4 扩散位姿去噪与 NOCS 辅助
+
+[���� , ����� ]：
+
+�� = ������1 ,
+
+�� = ���� ��1 ,
+
+�� = ���� ��1
+
+�����
+��� = ���������(���� + ���������(�� , �� , �� ))
+
+视觉特征分支：以视觉特征���� 为 Query，查询“几
+
+何 + 文 本 ” 的 联 合 特 征 。 构 建 混 合 键 值 库 ���� =
+���� , ����� :
+
+�� = ���� ��2 ,
+
+�� = ������2 ,
+
+�� = ���� ��2
+
+�����
+��� = ���������(���� + ���������(�� , �� , �� ))
+
+在暗光或遮挡场景下，���� 质量下降。此时，文本
+
+4 专论·综述 Special Issue
+
+我们将 9D 位姿� = {�, �, �}的预测建模为去噪扩
+
+散概率模型（DDPM）的逆过程。
+
+扩散过程：向真实位姿�0 逐步添加高斯噪声�，得
+
+到�� 。
+
+去 噪 网 络 ： 采 用 基 于 Transformer 的 去 噪 网 络
+
+��(�� , �, �� )。利用条件向量�� ，预测并去除噪声以恢复
+真实位姿�0 。
+
+为了强化特征提取器对物体几何结构的理解，本
+
+文在几何特征分支的末端并联了一个轻量级 NOCS
+回归头（MLP）。
+该回归头直接利用几何流输出特征�����
+��� 预测观
+
+xx xx 年 第 xx 卷 第 x 期
+
+http://www.c-s-a.org.cn
+
+计 算 机 系 统 应 用
+
+测点云的 NOCS 坐标����� 。由于 NOCS 是物体固有
+
+包含 CAMERA25 合成数据集（约 27.5 万张图像）和
+
+属性，该监督信号直接梯度回传至特征编码器，迫使
+
+REAL275 真实训练集（约 4000 张图像），测试集使
+
+网络在生成条件向量�� 之前就显式掌握物体的规范空
+
+用 REAL275 的测试集（2760 张图像）。对于开放词
+
+训练过程采用多任务联合优化，总损失定义为：
+� = ‖� − �� (�� , �, �� )‖2 + � ⋅ ����
+
+中的“已知类别”子集进行训练，并在与训练集类别
+
+汇任务，遵循 OV9D 的协议，使用 OO3D-9D 数据集
+
+间结构。
+
+�����
+
+⋅
+
+1
+�
+
+完全不重叠的“未见类别”子集上进行零样本测试，
+以评估模型的泛化能力。
+
+‖ �����
+− ����� ‖1
+��
+
+2. 评价指标
+实验采用两类主要指标评估模型性能。首先是
+
+�����
+
+其中����� 为扩散去噪的 MSE 损失，����� 为 NOCS
+
+3D IoU，特别是���50 和���75 ，用于评估预测包围盒
+
+引入指示函数�syn ，仅在合成数据（有 NOCS 真值）
+
+与真值的重叠程度。其次是位姿准确率，包括5∘ , 5��
+
+上计算����� ，利用强监督优化特征提取器；在真实数
+
+差小于� ��的样本比例。针对开放词汇场景，额外引
+
+入 OV9D 提出的相对位姿误差指标，以衡量模型在未
+
+坐标预测的 Smooth-L1 损失。
+
+和 10∘ , 10��指标，分别表示旋转误差小于�∘ 且平移误
+
+据上仅计算Ldiff 。这种机制确保了模型能将在合成域学
+
+见类别上对齐规范空间的能力。
+
+到的细粒度几何感知能力有效迁移至真实场景。
+
+3. 实施细节
+
+需要强调的是，该 NOCS 回归头仅在训练阶段启
+
+网络几何流输入点云数设为� = 1024，视觉流图
+
+用，用于计算辅助损失����� ，迫使 PointNet++学习到
+
+像 分 辨 率 为 224 × 224 。 视 觉 主 干 采 用 预 训 练 的
+
+的特征���� 显式地包含规范空间对齐信息。在推理阶
+
+DINOv3 (ViT-L/14)，深度估计采用 Depth Anything V3
+
+段，该分支被移除，扩散模型直接利用优化后的特征
+作为条件进行去噪。这种设计在不增加推理计算量的
+
+(Large)，文本编码器采用 CLIP (ViT-L/14) 。扩散模
+
+前提下，显著提升了条件向量�� 的几何表征质量。
+
+实验分析
+
+型的条件向量�� 维度设为 1024，扩散模型总步数设
+
+为了全面评估 GeoSem-Diff9D 的性能，本节设计
+
+10 步。训练过程使用 AdamW 优化器，初始学习率设
+
+3
+
+为� = 1000，推理阶段采用 DDIM[16]采样策略加速至
+
+为 1 × 10−4 ，Batch Size 为 32，NOCS 辅助损失的权
+
+了两个独立的实验设置：基于 REAL275[27]数据集的闭
+
+重设为� = 2.0。模型在 4 张 NVIDIA RTX 3090 GPU
+
+集对比实验和基于 OO3D-9D [17]数据集的开放词汇泛
+
+上共训练 500 个 Epoch。
+
+化实验。此外，为了验证本文提出的多模态融合机制
+
+3.2 对比实验结果
+
+在恶劣环境下的有效性，专门设计了针对暗光和遮挡
+
+1. REAL275 闭集性能评估
+
+场景的鲁棒性分析。
+
+为了验证模型在标准场景下的性能，我们将
+
+3.1 实验设置
+
+GeoSem-Diff9D 与现有的单目 RGB 基线方法进行了对
+
+1. 数据集与划分
+为了确保实验的公平性与可复现性，本文严格遵
+
+比，包括早期的优化方法 MSOS 以及近期基于直接回
+
+循对比文献的实验协议。对于闭集任务，遵循
+
+归的 OLD-Net 和 MonoDiff9D。定量对比结果如表 1
+
+MonoDiff9D 的标准协议，训练集采用混合数据策略，
+
+所示。
+
+表 1 REAL275 数据集性能对比 (已知类别)
+方法
+
+输入模态
+
+IoU50
+
+IoU75
+
+MSOS[28]
+
+RGB
+
+23.4
+
+OLD-Net[29]
+
+RGB
+
+25.4
+
+MonoDiff9D[3]
+
+RGB
+
+GeoSem-Diff9D (Ours)
+
+RGB
+
+10∘
+
+10∘, 10cm
+
+3.0
+
+10cm
+39.5
+
+29.2
+
+1.9
+
+38.9
+
+37.0
+
+9.8
+
+31.5
+
+6.3
+
+41.0
+
+56.3
+
+25.7
+
+35.8
+
+10.2
+
+46.5
+
+59.1
+
+29.4
+
+实验结果表明，GeoSem-Diff9D 在各项指标上均
+优于现有的单目最先进方法，展现了稳健的性能提升。
+
+9.6
+
+得益于 Depth Anything V3 提供的零样本度量深度先验，
+本文方法在对尺度敏感的 10��（平移误差）和 IoU75
+
+Special Issue 专论·综述 5
+
+http://www.c-s-a.org.cn
+
+计 算 机 系 统 应 用
+
+xx xx 年 第 xx 卷 第 x 期
+
+（3D 包围盒的重叠度）指标上分别提升了 5.5%和
+3.9%。这表明引入物理尺度的几何先验能有效缓解单
+目视觉中的尺度模糊问题，虽然在高精度 IoU 上仍受
+限于单目模态的本质困难，但相比基线已取得明显进
+步。
+在核心的10∘ 10��指标上，本文方法达到了 29.4%，
+
+相比 MonoDiff9D 提升了 3.7 个百分点。这主要归因
+
+于本文提出的多模态融合策略，NOCS 辅助监督为扩
+
+散模型提供了显式的规范空间约束，配合 CLIP 语义
+锚点对特征的校准，使得模型在保持旋转估计精度
+（10∘ 指标提升至 59.1%）的同时，能更准确地恢复物
+
+图 3 与 MonoDiff9D 方法的定性结果比较。
+
+依然构建出与人类认知一致的坐标系定义。
+
+体的空间位置。
+
+2. OO3D-9D 开放词汇泛化评估
+为了验证模型对未见类别的零样本泛化能力，本
+文对比了 RGB-D 方法 IST-Net 和开放词汇最先进方法
+OV9D 。
+
+RGB-D
+
+Abs IoU50
+52.7
+
+Abs 5∘ , 5cm
+4.5
+
+Rel 5∘ , 5cm
+
+RGB
+
+87.8
+
+15.8
+
+26.8
+
+RGB
+
+91.2
+
+21.5
+
+29.3
+
+输入模态
+
+IST-Net[30]
+OV9D[17]
+GeoSem-Diff
+9D (Ours)
+
+（Abs IoU50 达到 91.2%）上更加精准，更在绝对位
+
+姿恢复和语义理解之间取得了优于现有方法的平衡。
+这证明了即便没有深度传感器，通过引入显式的 3D
+
+点云结构并结合 CLIP 文本语义的强引导，模型在
+
+表 2 OO3D-9D 未见类别泛化性能对比
+
+方法
+
+综 上 所 述 ， GeoSem-Diff9D 不 仅 在 形 状 重 构
+
+0.3
+
+实验结果如表 2 所示。相比于主要依赖生成式
+
+面对从未见过的物体时，仍能根据文本提示和点云
+轮廓准确推断出其规范位姿。
+3.3 消融实验与鲁棒性分析
+为了深入剖析各核心模块的贡献并验证模型在视
+觉受限场景下的可靠性，我们在 REAL275 数据集上进
+行了逐步添加模块的消融实验（如表 3 所示）。
+
+先验的 OV9D，GeoSem-Diff9D 在各项绝对指标上
+
+1. 核心模块消融实验
+
+均展现了显著优势。
+
+我们在标准场景下逐步添加 Depth Anything V3
+
+具体而言，在衡量物体形状重合度的Abs IoU50
+
+指标上，本文方法达到了 91.2%，相比 OV9D (87.8%)
+
+(DA-v3)、全对称交叉注意力 (Symmetric Attn) 以及
+NOCS 辅助监督，结果如表 3 所示。
+
+提升了 3.4%，证明了 Depth Anything V3 对未见物
+
+实验结果显示：
+
+体几何轮廓的强大恢复能力。
+
+(1) 将深度估计器从 DINOv2 (相对深度) 替
+
+更为关键的是，在对位姿要求极高的
+
+换为 Depth Anything V3(实验 2) 带来了最大的单
+
+∘
+
+Abs 5 , 5��指标上，本文方法将准确率从 OV9D 的
+
+项 性 能 增 益 ， 使 10∘ , 10�� 精 度 从 25.7% 提 升
+
+标上，本文方法以 29.3%的精度超越了 OV9D。这
+
+零样本度量深度有效恢复了点云的物理比例，直接
+
+表明，通过全对称交叉注意力机制引入 CLIP 文本
+
+降低了平移预测误差（10��指标），从而大幅改善
+
+特征作为语义锚点，模型能够更有效地捕捉未见物
+
+了综合位姿精度。
+
+15.8% 提升至 21.5%（提升幅度达 5.7%）。
+∘
+
+其次，在反映类内语义一致性的 Rel 5 , 5��指
+
+体的规范几何特征，从而在缺乏训练样本的情况下，
+
+6 专论·综述 Special Issue
+
+至
+
+27.6%。这一显著提升证实了单目位姿估计的
+
+主要瓶颈在于尺度模糊。Depth Anything V3 提供的
+
+xx xx 年 第 xx 卷 第 x 期
+
+http://www.c-s-a.org.cn
+
+计 算 机 系 统 应 用
+
+表 3 核心组件消融实验 (5∘,5cm Accuracy)
+深度估计
+
+实验序号
+
+模型
+
+特征融合策略
+
+NOCS 辅助监督
+
+精度 (%)
+
+增益 (Δ)
+
+1
+
+DINOv2 (相对)
+
+Concat Only
+
+×
+
+25.7
+
+基线(MonoDiff9D)
+
+2
+
+DA-v3(度量)
+
+Concat Only
+
+×
+
+27.6
+
++1.9% (更好的深度)
+
+3
+
+DA-v3(度量)
+
+Symmetric Attn
+
+×
+
+28.8
+
++1.2% (语义引导几何)
+
+4
+
+DA-v3(度量)
+
+Symmetric Attn
+
+√
+
+29.4
+
++0.6% (规范空间对齐)
+
+(2) 在引入全对称交叉注意力机制 (实验 3)
+
+感知物体的规范坐标空间，这种“强几何约束”有
+
+后，模型精度进一步提升至 28.8%。这表明，相比
+
+效提升了旋转估计的稳定性，起到了关键的微调作
+
+简单的特征拼接，利用 CLIP 文本作为语义锚点能
+
+用。
+
+更有效地对齐视觉与几何特征，修正了部分因纹理
+
+2. 视觉受限场景下的鲁棒性分析
+
+模糊导致的特征误判。值得注意的是，该模块虽然
+
+为了验证本文提出的“文本作为不变语义锚点”
+
+在标准场景下提升了 1.2%，但在后文的视觉受限场
+
+在恶劣环境下的有效性，本文对 REAL275 测试集进行
+
+景（表 4）中，它对维持模型鲁棒性起到了至关重
+
+了合成扰动处理，构建了暗光场景（亮度衰减系数 0.3）
+
+要的作用。
+
+和遮挡场景（20%随机区域遮挡）两个受限子集。本
+
+(3) 最后，引入 NOCS 辅助监督 (实验 4)为模
+
+文 对 比 了 MonoDiff9D、 仅 使 用 拼 接 的 本 方 法 变 体
+
+型 带 来 了 0.6%的 额 外 增 益 ， 最 终 将 精度 推 升 至
+
+(Ours-Concat) 以及完整方法 (Ours-Full) 在受限场景
+
+29.4%。该模块通过辅助损失显式约束特征提取器
+
+下的表现，结果如表 4 所示。
+
+表 4 视觉受限场景下的鲁棒性对比 (5∘ ,5cm Accuracy)
+方法
+
+核心策略
+
+标准场景
+
+暗光场景 (下降幅度)
+
+遮挡场景 (下降幅度)
+
+MonoDiff9D[3]
+
+DINOv2 + Concat
+
+25.7
+
+Ours (Concat)
+
+DA-v3 + Concat
+
+27.6
+
+12.5 (↓ 51.4%)
+
+13.8 (↓ 46.3%)
+
+Ours (Full)
+
+DA-v3 + Sym-Attn
+
+29.4
+
+24.9 (↓ 15.3%)
+
+23.8 (↓ 19.0%)
+
+表 4 的实验结果揭示了模型在极端环境下性能变
+化的内在机理。
+首先，虽然 Ours (Concat)变体得益于 Depth
+
+17.1 (↓ 38.0%)
+
+性方面的决定性价值。
+
+4
+
+16.2 (↓ 41.3%)
+
+结论与展望
+本文提出了 GeoSem-Diff9D，一种鲁棒的开放词
+
+Anything V3 的强力几何先验，在标准场景下取得了
+
+汇单目 9D 位姿估计框架。针对单目视觉固有的尺度
+
+27.6%的优异精度，但在暗光和遮挡等视觉受限场景中，
+
+模糊与环境脆弱性，本文通过引入 Depth Anything V3
+
+其性能并未表现出相应的稳定性，跌幅依然高达 40%
+
+赋予了模型零样本度量几何感知能力，并设计了全对
+
+左右。这表明当 RGB 纹理严重受损时，单纯依赖深度
+
+称交叉注意力机制，将 CLIP 文本特征作为环境不变的
+
+模型和简单的特征拼接难以有效提取物体语义，模型
+
+语义锚点，有效解决了光照剧变和物体遮挡导致的特
+
+依然脆弱。
+
+征失效问题。此外，NOCS 辅助监督机制的引入，显
+
+相比之下，引入全对称交叉注意力机制的 Ours
+
+著增强了扩散模型对物体规范空间结构的理解。实验
+
+(Full)展现出了卓越的鲁棒性，将性能跌幅成功控制在
+
+表 明 ， 该 方 法 在 REAL275 闭 集 基 准 上 以 29.4%
+
+20%以内，特别是在暗光场景下仅下降了 15.3%。这一
+
+(10∘ , 10��)的精度优于现有最先进方法，在 OO3D-9D
+
+显著对比强有力地证明了将 CLIP 文本特征同时注入
+双流网络起到了关键的语义校准作用：即便视觉特征
+因环境恶劣而模糊不清，Attention 机制仍能依据清晰
+
+未见类别上达到了 21.5%（Abs 5∘ , 5cm）的绝对精度，
+展现了卓越的泛化性与鲁棒性。由于引入了多个大规
+模预训练模型，当前框架的推理耗时相对较高（约为
+
+的文本提示（如“马克杯”），在受损的特征空间中
+
+秒级），主要适用于离线高精度处理场景。未来的工
+
+检索并激活与物体几何结构相关的微弱特征，从而确
+
+作将致力于模型的轻量化蒸馏以满足实时性需求。
+
+立了文本作为“不变语义锚点”在维持特征语义一致
+Special Issue 专论·综述 7
+
+计 算 机 系 统 应 用
+
+http://www.c-s-a.org.cn
+
+参考文献
+[1]
+
+LIU J, SUN W, YANG H, 等. Deep Learning-Based
+
+Object Pose Estimation: A Comprehensive Survey[A/OL].
+arXiv, 2024[2025-12-21]. http://arxiv.org/abs/2405.07801.
+DOI:10.48550/arXiv.2405.07801.
+[2]
+
+WEN B, YANG W, KAUTZ J, 等. FoundationPose:
+
+Unified 6D Pose Estimation and Tracking of Novel
+Objects[A/OL]. arXiv, 2024[2025-11-30].
+http://arxiv.org/abs/2312.08344.
+DOI:10.48550/arXiv.2312.08344.
+[3]
+
+LIU J, SUN W, YANG H, 等. MonoDiff9D: Monocular
+
+Category-Level 9D Object Pose Estimation via Diffusion
+Model[A/OL]. arXiv, 2025[2025-11-30].
+http://arxiv.org/abs/2504.10433.
+DOI:10.48550/arXiv.2504.10433.
+[4]
+
+LIN H, CHEN S, LIEW J, 等. Depth Anything 3:
+
+Recovering the Visual Space from Any Views[A/OL]. arXiv,
+2025[2025-12-21]. http://arxiv.org/abs/2511.10647.
+DOI:10.48550/arXiv.2511.10647.
+[5]
+
+RADFORD A, KIM J W, HALLACY C, 等. Learning
+
+Transferable Visual Models From Natural Language
+Supervision[C/OL]//Proceedings of the 38th International
+Conference on Machine Learning. PMLR, 2021:
+8748-8763[2025-12-21].
+https://proceedings.mlr.press/v139/radford21a.html.
+[6]
+
+WANG H, SRIDHAR S, HUANG J, 等. Normalized
+
+Object Coordinate Space for Category-Level 6D Object Pose
+and Size Estimation[C/OL]//Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition.
+2019: 2642-2651[2025-12-21].
+https://openaccess.thecvf.com/content_CVPR_2019/html/Wa
+ng_Normalized_Object_Coordinate_Space_for_Category-Le
+vel_6D_Object_Pose_and_CVPR_2019_paper.html.
+[7]
+
+TIAN M, ANG M H, LEE G H. Shape Prior Deformation
+
+for Categorical 6D Object Pose and Size
+Estimation[C/OL]//VEDALDI A, BISCHOF H, BROX T, 等.
+Computer Vision – ECCV 2020. Cham: Springer
+International Publishing, 2020: 530-546.
+DOI:10.1007/978-3-030-58589-1_32.
+[8]
+
+LIN J, WEI Z, LI Z, 等. DualPoseNet: Category-level 6D
+
+Object Pose and Size Estimation Using Dual Pose Network
+with Refined Learning of Pose Consistency[A/OL]. arXiv,
+2021[2025-12-01]. http://arxiv.org/abs/2103.06526.
+DOI:10.48550/arXiv.2103.06526.
+[9]
+
+马康哲, 皮家甜, 熊周兵, 等. 融合注意力特征的遮挡
+
+物体 6D 姿态估计[J]. 计算机应用, 2022, 42(12):
+3715-3722.
+8 专论·综述 Special Issue
+
+xx xx 年 第 xx 卷 第 x 期
+
+[10] 徐铭泽, 史旭华. 基于多特征融合的 6D 姿态估计[J].
+计算机应用与软件, 2025, 42(6): 193-201.
+[11] 邓江, 陈姚节, 张梦杰. 融合残差注意力和标准偏差的
+6D 姿态细化网络[J/OL]. 计算机系统应用, 2024, 33(3):
+187-194. DOI:10.15888/j.cnki.csa.009444.
+[12] GKIOXARI G, MALIK J, JOHNSON J. Mesh
+R-CNN[C/OL]//Proceedings of the IEEE/CVF International
+Conference on Computer Vision. 2019:
+9785-9795[2025-12-21].
+https://openaccess.thecvf.com/content_ICCV_2019/html/Gki
+oxari_Mesh_R-CNN_ICCV_2019_paper.html.
+[13] OQUAB M, DARCET T, MOUTAKANNI T, 等.
+DINOv2: Learning Robust Visual Features without
+Supervision[A/OL]. arXiv, 2024[2025-11-30].
+http://arxiv.org/abs/2304.07193.
+DOI:10.48550/arXiv.2304.07193.
+[14] LIU J, SUN W, YANG H, 等. Diff9D: Diffusion-Based
+Domain-Generalized Category-Level 9-DoF Object Pose
+Estimation[J/OL]. IEEE Transactions on Pattern Analysis and
+Machine Intelligence, 2025, 47(7): 5520-5537.
+DOI:10.1109/TPAMI.2025.3552132.
+[15] HO J, JAIN A, ABBEEL P. Denoising Diffusion
+Probabilistic Models[C/OL]//Advances in Neural
+Information Processing Systems: 卷 33. Curran Associates,
+Inc., 2020: 6840-6851[2025-12-21].
+https://proceedings.neurips.cc/paper/2020/hash/4c5bcfec8584
+af0d967f1ab10179ca4b-Abstract.html.
+[16] SONG J, MENG C, ERMON S. Denoising Diffusion
+Implicit Models[A/OL]. arXiv, 2022[2025-12-21].
+http://arxiv.org/abs/2010.02502.
+DOI:10.48550/arXiv.2010.02502.
+[17] CAI J, HE Y, YUAN W, 等. OV9D: Open-Vocabulary
+Category-Level 9D Object Pose and Size Estimation[A/OL].
+arXiv, 2024[2025-11-30]. http://arxiv.org/abs/2403.12396.
+DOI:10.48550/arXiv.2403.12396.
+[18] ROMBACH R, BLATTMANN A, LORENZ D, 等.
+High-Resolution Image Synthesis With Latent Diffusion
+Models[C/OL]//Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition. 2022:
+10684-10695[2025-12-21].
+https://openaccess.thecvf.com/content/CVPR2022/html/Rom
+bach_High-Resolution_Image_Synthesis_With_Latent_Diffu
+sion_Models_CVPR_2022_paper.
+[19] ESSER P, ROMBACH R, OMMER B. Taming
+Transformers for High-Resolution Image
+Synthesis[C/OL]//Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition. 2021:
+
+xx xx 年 第 xx 卷 第 x 期
+
+http://www.c-s-a.org.cn
+
+计 算 机 系 统 应 用
+
+12873-12883[2025-12-21].
+
+Recognition at Scale[A/OL]. arXiv, 2021[2025-12-21].
+
+https://openaccess.thecvf.com/content/CVPR2021/html/Esser
+
+http://arxiv.org/abs/2010.11929.
+
+_Taming_Transformers_for_High-Resolution_Image_Synthe
+
+DOI:10.48550/arXiv.2010.11929.
+
+sis_CVPR_2021_paper.html?ref=.
+
+[26] VASWANI A, SHAZEER N, PARMAR N, 等. Attention
+
+[20] WANG T, WANG H. Pov9D: Point Cloud-Based
+
+is All you Need[C/OL]//Advances in Neural Information
+
+Open-Vocabulary 9D Object Pose Estimation[J/OL]. Journal
+
+Processing Systems: 卷 30. Curran Associates, Inc.,
+
+of Imaging, 2025, 11(11): 380.
+
+2017[2025-12-21].
+
+DOI:10.3390/jimaging11110380.
+
+https://proceedings.neurips.cc/paper/2017/hash/3f5ee243547
+
+[21] LIU S, ZENG Z, REN T, 等. Grounding DINO: Marrying
+DINO with
+
+Grounded Pre-training for
+
+Open-Set Object
+
+dee91fbd053c1c4a845aa-Abstract.html.
+[27] WANG H, SRIDHAR S, HUANG J, 等. Normalized
+
+Detection[C/OL]//LEONARDIS A, RICCI E, ROTH S, 等.
+
+Object Coordinate Space for Category-Level 6D Object Pose
+
+Computer Vision – ECCV 2024. Cham: Springer Nature
+
+and Size Estimation[C/OL]//Proceedings of the IEEE/CVF
+
+Switzerland, 2025: 38-55.
+
+Conference on Computer Vision and Pattern Recognition.
+
+DOI:10.1007/978-3-031-72970-6_3.
+
+2019: 2642-2651[2025-12-21].
+
+[22] KIRILLOV A, MINTUN E, RAVI N, 等. Segment
+
+https://openaccess.thecvf.com/content_CVPR_2019/html/Wa
+
+Anything[C/OL]//Proceedings of the IEEE/CVF International
+
+ng_Normalized_Object_Coordinate_Space_for_Category-Le
+
+Conference on Computer Vision. 2023:
+
+vel_6D_Object_Pose_and_CVPR_2019_paper.html.
+
+4015-4026[2025-12-21].
+https://openaccess.thecvf.com/content/ICCV2023/html/Kirill
+ov_Segment_Anything_ICCV_2023_paper.html.
+[23] QI C R, YI L, SU H, 等. PointNet++: Deep Hierarchical
+
+[28] Category-Level Metric Scale Object Shape and Pose
+Estimation[EB/OL]. [2025-12-21].
+https://ieeexplore.ieee.org/abstract/document/9531548.
+[29] FAN Z, SONG Z, XU J, 等. Object Level Depth
+
+Feature Learning on Point Sets in a Metric
+
+Reconstruction for
+
+Space[C/OL]//Advances in Neural Information Processing
+
+Estimation from
+
+Systems: 卷 30. Curran Associates, Inc., 2017[2025-12-21].
+
+S, BROSTOW G, CISSÉ M, 等. Computer Vision – ECCV
+
+https://proceedings.neurips.cc/paper/2017/hash/d8bf84be380
+
+2022. Cham: Springer Nature Switzerland, 2022: 220-236.
+
+0d12f74d8b05e9b89836f-Abstract.html.
+[24] SIMÉONI O, VO H V, SEITZER M, 等. DINOv3[A/OL].
+
+Category Level 6D Object Pose
+Monocular RGB Image[C/OL]//AVIDAN
+
+DOI:10.1007/978-3-031-20086-1_13.
+[30] LIU J, CHEN Y, YE X, 等. IST-Net: Prior-free
+
+arXiv, 2025[2025-11-30]. http://arxiv.org/abs/2508.10104.
+
+Category-level Pose Estimation with Implicit Space
+
+DOI:10.48550/arXiv.2508.10104.
+
+Transformation[A/OL]. arXiv, 2023[2025-12-21].
+
+[25] DOSOVITSKIY A, BEYER L, KOLESNIKOV A, 等.
+
+http://arxiv.org/abs/2303.13479.
+
+An Image is Worth 16x16 Words: Transformers for Image
+
+DOI:10.48550/arXiv.2303.13479.
+
+Special Issue 专论·综述 9
+
+

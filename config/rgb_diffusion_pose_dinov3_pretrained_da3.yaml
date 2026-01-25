@@ -1,11 +1,11 @@
 model_arch: diffusion
 rgb_backbone:
-  name: resnet18  # resnet18 | dinov2_* | dinov3
+  name: dinov3  # resnet18 | dinov2_* | dinov3
   pretrained: True
   pretrained_path: ""
-  local_repo: checkpoints/hub/dinov3-main
+  local_repo: third_party/dinov3-main
   hub_model: dinov3_vitl16
-  weights_path: ""
+  weights_path: checkpoints/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth
   image_size: 224
   feature_key: x_norm_clstoken
   freeze: True
@@ -13,11 +13,11 @@ freeze_world_enhancer: False
 data_mode: Real  # 只使用 Real 数据训练，可选: "Camera", "Real", "Camera+Real"
 
 optimizer:
-  name : Adam
-  lr   : 0.01  
-  betas: [0.5, 0.999]
-  eps  : 0.000001
-  weight_decay: 0
+  name: AdamW  # ViT大模型推荐AdamW（更好泛化）
+  lr: 0.00001  # ViT从头训练标准lr
+  betas: [0.9, 0.999]  # 标准值，更稳定
+  eps: 0.00000001  # 1e-8
+  weight_decay: 0.0001  # 解耦权重衰减，控制过拟合
 
 lr_scheduler:
   name: StepLR
@@ -30,16 +30,19 @@ bn:
   decay_step: 4000
   bnm_clip: 0.01
 
-max_epoch : 1000
+max_epoch : 60
 num_mini_batch_per_epoch: 200
+# 学习率调度参数
+warmup_epochs: 5  # Warmup的epoch数（从头训练建议10，微调建议1-5）
+min_lr_ratio: 0.01  # 最小学习率比例（最小学习率 = base_lr * min_lr_ratio）
 
 num_category: 6
 num_prior: 1024
 
 loss:
-  gamma1: 1.0  # 旋转损失权重
-  gamma2: 10   # 平移损失权重
-  gamma3: 1.0  # 尺度损失权重
+  gamma1: 1.0   # 旋转损失权重
+  gamma2: 1.0  # 平移损失权重（关键：增加平移权重）
+  gamma3: 1.0   # 尺度损失权重
   use_nocs_supervision: False  # 是否启用 NOCS 监督
   gamma_nocs_shape: 0.1  # NOCS 形状损失权重
   nocs_loss_type: smoothl1  # NOCS 损失类型: smoothl1 或 chamfer
@@ -49,19 +52,19 @@ train_dataset:
   sample_num: 1024
   shift_range: 0.01
   use_shape_aug: True
-  depth_type: dinov2  # options: dinov2 | dinov2_large | metric3d
   aug_bb_pro: 0.3
   aug_rt_pro: 0.3
   aug_bc_pro: 0.0
   aug_pc_pro: 0.0
   aug_pc_r: 0.002 # change 2mm on pc
   aug_nl_pro: 0.0
+  depth_type: da3  # 明确指定使用dinov2 | da3
 
 train_dataloader:
   # syn_bs: 48
   syn_bs: 24
   real_bs: 24
-  num_workers: 8
+  num_workers: 4
   shuffle: True
   drop_last: True
   pin_memory: True
@@ -72,16 +75,23 @@ train_dataloader:
 test:
   img_size: 192
   sample_num: 1024
-  depth_type: dinov2
+  depth_type: da3
   test_path: 
   
 rd_seed: 1
 
-per_val: 50  # do the evaluation per per_val epochs 
+per_val: 60  # do the evaluation per per_val epochs 
 per_write: 50  # write down the info per per_write iterations
 
+# 预训练模型配置（用于微调）
+pretrain:
+  use_pretrain: True  # 是否使用预训练模型
+  checkpoint_path: "log1/rgb_diffusion_pose_fixed_pretrained_dinov3/best_model.pth"  # 预训练模型路径
+  resume_training: False  # True: 继续训练（继承epoch号）; False: 重新开始（从epoch 1开始）
+  strict_load: False  # True: 严格匹配所有参数; False: 允许部分参数不匹配（推荐用于微调）
+
 text_condition:
-  enable: True
+  enable: False
   clip_model: ViT-H-14
   pretrained: laion2b_s32b_b79k
   local_pretrained_path: /root/.cache/huggingface/hub/models--laion--CLIP-ViT-H-14-laion2B-s32B-b79K/snapshots/CLIP-ViT-H-14-laion2B-s32B-b79K//open_clip_pytorch_model.bin

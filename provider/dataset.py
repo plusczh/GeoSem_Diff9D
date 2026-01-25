@@ -10,6 +10,7 @@ import torch
 from torch.utils.data import Dataset
 import torchvision.transforms as transforms
 from data_augmentation import data_augment, get_rotation
+from test_augmentation import TestAugmentation, create_test_augmentation
 import copy
 # import open3d as o3d
 from data_utils import load_depth, load_composed_depth, get_bbox, fill_missing, get_bbox_from_mask
@@ -23,22 +24,45 @@ DEPTH_SUFFIX_MAP = {
     "dinov2": "_dinov2_depth.npy",
     "dinov2_large": "_dinov2_large_depth.npy",
     "metric3d": "_metric3d_depth.npy",
+    "da3": "_da3_metric_depth.npy",  # DA3METRIC-LARGE depth
 }
 
 
 def _depth_suffix_candidates(depth_type, prefer_large=False):
+    """
+    Get depth file suffix candidates for loading.
+    
+    Args:
+        depth_type: Primary depth type (dinov2, dinov2_large, metric3d, da3)
+        prefer_large: If True, prefer larger/better models
+        
+    Returns:
+        List of suffix candidates to try in order
+    """
     suffixes = []
     primary = DEPTH_SUFFIX_MAP.get(depth_type)
     if primary:
         suffixes.append(primary)
+    
+    # For metric depth models, try DA3 as high-quality fallback
+    if prefer_large and depth_type in ("da3", "metric3d"):
+        if "_da3_metric_depth.npy" not in suffixes:
+            suffixes.append("_da3_metric_depth.npy")
+        if "_metric3d_depth.npy" not in suffixes:
+            suffixes.append("_metric3d_depth.npy")
+    
+    # For relative depth models, fallback to dinov2 variants
     if prefer_large:
         if "_dinov2_large_depth.npy" not in suffixes:
             suffixes.append("_dinov2_large_depth.npy")
         if "_dinov2_depth.npy" not in suffixes:
             suffixes.append("_dinov2_depth.npy")
+    
+    # Final fallback: try dinov2 variants (most commonly available)
     for fallback in ("_dinov2_depth.npy", "_dinov2_large_depth.npy"):
         if fallback not in suffixes:
             suffixes.append(fallback)
+    
     return suffixes
 
 
@@ -381,7 +405,19 @@ class TrainingDataset(Dataset):
 
 
 class TestDataset():
-    def __init__(self, config, data_dir, text_cfg=None):
+    def __init__(self, config, data_dir, text_cfg=None, visual_constraint_cfg=None):
+        """
+        测试数据集
+        
+        Args:
+            config: 测试配置
+            data_dir: 数据目录
+            text_cfg: 文本条件配置
+            visual_constraint_cfg: 视觉受限场景配置，支持以下格式：
+                - None: 不启用视觉受限测试
+                - str: 预设场景名称 ('low_light_mild', 'occlusion_moderate' 等)
+                - dict: 完整配置字典，包含 'low_light' 和/或 'occlusion' 配置
+        """
         self.data_dir = data_dir
         model_path = 'obj_models/real_test.pkl'
 
@@ -423,7 +459,33 @@ class TestDataset():
             except (ImportError, FileNotFoundError) as exc:
                 print(f"[TextPrompt] {exc}")
                 self.text_prompt_bank = None
-        self.depth_type = config.get("depth_type", "dinov2")
+        self.depth_type = config.get("depth_type", "dinov2_large")
+        
+        # 初始化视觉受限场景增强器
+        self.visual_constraint_cfg = visual_constraint_cfg
+        self._init_visual_constraint_augmentation(visual_constraint_cfg)
+    
+    def _init_visual_constraint_augmentation(self, visual_constraint_cfg):
+        """
+        初始化视觉受限场景增强器
+        
+        Args:
+            visual_constraint_cfg: 视觉受限场景配置
+        """
+        if visual_constraint_cfg is None:
+            self.test_augmentation = None
+            self.visual_constraint_scenario = "normal"
+            print("[TestDataset] Visual constraint: disabled (normal scenario)")
+        elif isinstance(visual_constraint_cfg, str):
+            # 使用预设场景
+            self.test_augmentation = create_test_augmentation(scenario=visual_constraint_cfg)
+            self.visual_constraint_scenario = visual_constraint_cfg
+            print(f"[TestDataset] Visual constraint: enabled (preset scenario: {visual_constraint_cfg})")
+        elif isinstance(visual_constraint_cfg, dict):
+            # 使用完整配置
+            self.test_augmentation = TestAugmentation(visual_constraint_cfg)
+            self.visual_constraint_scenario = self.test_augmentation.get_scenario_name()
+            print(f"[TestDataset] Visual constraint: enabled (custom config: {self.visual_constraint_scenario})")
         # self.depth_type = "dinov2_large"
 
     def __len__(self):
@@ -465,7 +527,11 @@ class TestDataset():
 
         # rgb
         rgb = cv2.imread(image_path + '_color.png')[:, :, :3]
-        rgb = rgb[:, :, ::-1] #480*640*3
+        rgb = rgb[:, :, ::-1].copy() #480*640*3, 使用.copy()确保数组连续
+        
+        # 应用视觉受限场景增强（暗光/遮挡）
+        if self.test_augmentation is not None:
+            rgb = self.test_augmentation(rgb)
 
         # nocs
         coord = cv2.imread(image_path + '_coord.png')[:, :, :3]
@@ -557,7 +623,15 @@ class TestDataset():
         ret_dict = {}
         ret_dict['pts'] = torch.stack(all_pts) # N*3
         ret_dict['rgb'] = torch.stack(all_rgb)
-        ret_dict['ori_img'] = torch.tensor(cv2.imread(image_path + '_color.png')[:, :, :3])
+        # 保存原始图像（用于可视化对比）
+        ori_img = cv2.imread(image_path + '_color.png')[:, :, :3]
+        ret_dict['ori_img'] = torch.tensor(ori_img)
+        # 如果启用了视觉受限场景增强，保存增强后的图像用于可视化
+        if self.test_augmentation is not None:
+            # 使用 .copy() 避免负步长问题
+            augmented_img = self.test_augmentation(ori_img[:, :, ::-1].copy())[:, :, ::-1].copy()
+            ret_dict['augmented_img'] = torch.tensor(augmented_img)
+            ret_dict['visual_constraint_scenario'] = self.visual_constraint_scenario
         ret_dict['nocs'] = torch.stack(all_nocs)
         ret_dict['choose'] = torch.stack(all_choose)
         ret_dict['model'] = torch.stack(all_models)
@@ -711,7 +785,16 @@ class TestDataset():
 
 
 class TestCAMERADataset():
-    def __init__(self, config, data_dir, text_cfg=None):
+    def __init__(self, config, data_dir, text_cfg=None, visual_constraint_cfg=None):
+        """
+        CAMERA测试数据集
+        
+        Args:
+            config: 测试配置
+            data_dir: 数据目录
+            text_cfg: 文本条件配置
+            visual_constraint_cfg: 视觉受限场景配置
+        """
         dataset='camera_val'
         self.dataset = dataset
         self.data_dir = data_dir
@@ -746,6 +829,25 @@ class TestCAMERADataset():
                 print(f"[TextPrompt] {exc}")
                 self.text_prompt_bank = None
         self.depth_type = config.get("depth_type", "dinov2")
+        
+        # 初始化视觉受限场景增强器
+        self.visual_constraint_cfg = visual_constraint_cfg
+        self._init_visual_constraint_augmentation(visual_constraint_cfg)
+    
+    def _init_visual_constraint_augmentation(self, visual_constraint_cfg):
+        """初始化视觉受限场景增强器"""
+        if visual_constraint_cfg is None:
+            self.test_augmentation = None
+            self.visual_constraint_scenario = "normal"
+            print("[TestCAMERADataset] Visual constraint: disabled (normal scenario)")
+        elif isinstance(visual_constraint_cfg, str):
+            self.test_augmentation = create_test_augmentation(scenario=visual_constraint_cfg)
+            self.visual_constraint_scenario = visual_constraint_cfg
+            print(f"[TestCAMERADataset] Visual constraint: enabled (preset scenario: {visual_constraint_cfg})")
+        elif isinstance(visual_constraint_cfg, dict):
+            self.test_augmentation = TestAugmentation(visual_constraint_cfg)
+            self.visual_constraint_scenario = self.test_augmentation.get_scenario_name()
+            print(f"[TestCAMERADataset] Visual constraint: enabled (custom config: {self.visual_constraint_scenario})")
 
     def __len__(self):
         return len(self.result_pkl_list)
@@ -762,7 +864,11 @@ class TestCAMERADataset():
 
         # rgb
         rgb = cv2.imread(image_path + '_color.png')[:, :, :3]
-        rgb = rgb[:, :, ::-1] #480*640*3
+        rgb = rgb[:, :, ::-1].copy() #480*640*3, 使用.copy()确保数组连续
+        
+        # 应用视觉受限场景增强（暗光/遮挡）
+        if self.test_augmentation is not None:
+            rgb = self.test_augmentation(rgb)
         
         # pts
         cam_fx, cam_fy, cam_cx, cam_cy = self.intrinsics
@@ -831,7 +937,16 @@ class TestCAMERADataset():
 
         ret_dict = {}
 
-        ret_dict['ori_img'] = torch.tensor(cv2.imread(image_path + '_color.png')[:, :, :3])
+        # 保存原始图像
+        ori_img = cv2.imread(image_path + '_color.png')[:, :, :3]
+        ret_dict['ori_img'] = torch.tensor(ori_img)
+        
+        # 如果启用了视觉受限场景增强，保存增强后的图像用于可视化
+        if self.test_augmentation is not None:
+            # 使用 .copy() 避免负步长问题
+            augmented_img = self.test_augmentation(ori_img[:, :, ::-1].copy())[:, :, ::-1].copy()
+            ret_dict['augmented_img'] = torch.tensor(augmented_img)
+            ret_dict['visual_constraint_scenario'] = self.visual_constraint_scenario
 
         ret_dict['gt_class_ids'] = torch.tensor(pred_data['gt_class_ids'])
         ret_dict['gt_bboxes'] = torch.tensor(pred_data['gt_bboxes'])
