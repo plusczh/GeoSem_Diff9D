@@ -219,10 +219,20 @@ if __name__ == "__main__":
             logger.info(f"=> Visual constraint testing enabled: {visual_constraint_cfg}")
         else:
             logger.info("=> Visual constraint testing disabled (normal scenario)")
+        
+        # 获取 LOO (Leave-One-Out) 配置
+        loo_cfg = cfg.get("leave_one_out", None)
+        test_categories = None
+        if loo_cfg is not None and loo_cfg.get("enable", False):
+            held_out = loo_cfg.get("held_out_category", None)
+            if held_out:
+                test_categories = held_out if isinstance(held_out, list) else [held_out]
+                logger.info(f"[LOO Mode] Testing only on held-out categories: {test_categories}")
 
         TestingDataset = TestDataset
         dataset = TestingDataset(cfg.test, BASE_DIR, text_cfg=text_condition_cfg, 
-                                 visual_constraint_cfg=visual_constraint_cfg)
+                                 visual_constraint_cfg=visual_constraint_cfg,
+                                 test_categories=test_categories)
         # TestingCAMERADataset = TestCAMERADataset
         # dataset = TestingCAMERADataset(cfg.test, BASE_DIR, visual_constraint_cfg=visual_constraint_cfg)
 

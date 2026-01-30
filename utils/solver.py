@@ -142,7 +142,7 @@ class Solver(gorilla.solver.BaseSolver):
             current_lr = self.optimizer.param_groups[0]['lr']
             dict_info['learning_rate'] = current_lr
 
-            if self.epoch % 50 == 0:
+            if self.epoch % 300 == 0:
                 ckpt_path = os.path.join(
                     self.cfg.log_dir, 'epoch_' + str(self.epoch) + '.pth')
                 gorilla.solver.save_checkpoint(
@@ -322,74 +322,6 @@ class Solver(gorilla.solver.BaseSolver):
     def evaluate(self):
         mode = 'eval'
         self.model.eval()
-        
-        # Import the same loss function used in training
-        from model.losses import PoseDis
-        
-        # Get loss weights from config (same as training)
-        # These should match the weights in SupervisedLoss
-        weight_r = self.cfg.loss.get('gamma1', 1.0)
-        weight_t = self.cfg.loss.get('gamma2', 10.0)
-        weight_s = self.cfg.loss.get('gamma3', 1.0)
-        
-        # Calculate validation loss on eval dataset
-        # In eval mode, model outputs final predictions (not deltas like in training)
-        # So we compute: PoseDis(pred_s, pred_t, pred_R, gt_s, gt_t, gt_R)
-        # This uses the SAME metric as training, just comparing final outputs instead of deltas
-        val_losses = []
-        
-        with torch.no_grad():
-            for i, data in enumerate(tqdm(self.dataloaders["eval"], desc="Computing Val Loss")):
-                if 'rgb' not in data: 
-                    continue
-                
-                inputs = {
-                    'rgb': data['rgb'][0].cuda(),
-                    'pts': data['pts'][0].cuda(),
-                    'category_label': data['category_label'][0].cuda(),
-                }
-                if 'text_emb' in data:
-                    inputs['text_emb'] = data['text_emb'][0].cuda()
-                
-                # Model forward (outputs final predictions in eval mode)
-                end_points = self.model(inputs)
-                
-                pred_t = end_points['pred_translation']  # (N, 3)
-                pred_R = end_points['pred_rotation']  # (N, 3, 3)
-                pred_s = end_points['pred_size']  # (N, 3)
-                
-                # GT handling - TestDataset provides 'gt_RTs' (N, 4, 4) and 'gt_scales' (N, 3)
-                # Convert to the format expected by PoseDis
-                gt_RTs = data['gt_RTs'][0].cuda()  # (N_gt, 4, 4)
-                gt_scales = data['gt_scales'][0].cuda()  # (N_gt, 3)
-                
-                # For validation loss monitoring, match predictions to GT by order
-                # (In full evaluation, matching is done by IoU, but for loss it's OK to use order)
-                n_instances = min(pred_t.shape[0], gt_RTs.shape[0])
-                
-                if n_instances > 0:
-                    # Extract GT components
-                    gt_t = gt_RTs[:n_instances, :3, 3]  # (N, 3)
-                    gt_R = gt_RTs[:n_instances, :3, :3]  # (N, 3, 3)
-                    gt_s = gt_scales[:n_instances]  # (N, 3)
-                    
-                    # Normalize GT rotation matrix (remove scale component)
-                    scale_norms = torch.norm(gt_s, dim=1, keepdim=True).unsqueeze(2)  # (N, 1, 1)
-                    gt_R_normalized = gt_R / scale_norms
-                    gt_s_normalized = gt_s / torch.norm(gt_s, dim=1, keepdim=True)
-                    
-                    # Use the same PoseDis function as training with same weights
-                    loss = PoseDis(
-                        pred_s[:n_instances], pred_t[:n_instances], pred_R[:n_instances],
-                        gt_s_normalized, gt_t[:n_instances], gt_R_normalized,
-                        weight_r=weight_r, weight_t=weight_t, weight_s=weight_s
-                    )
-                    val_losses.append(loss.item())
-
-        # Calculate average validation loss (same computation as training loss)
-        val_loss = np.mean(val_losses) if val_losses else 0.0
-        
-        self.logger.info(f"Validation Loss: {val_loss:.5f} (using PoseDis with weights: R={weight_r}, T={weight_t}, S={weight_s})")
 
         # Run standard test function for detailed evaluation
         temp_save_path = os.path.join(self.cfg.log_dir, f'eval_temp_epoch_{self.epoch}')
@@ -427,7 +359,6 @@ class Solver(gorilla.solver.BaseSolver):
         
         # Return metrics for logging and TensorBoard
         return {
-            'loss_val': val_loss,
             'pose_10deg_10cm': current_metric
         }
 
@@ -655,6 +586,7 @@ class Solver(gorilla.solver.BaseSolver):
 
 def test_func(model, dataloder, save_path):
     model.eval()
+    skipped_count = 0  # LOO模式下跳过的图像数量
     with tqdm(total=len(dataloder)) as t:
         for i, data in enumerate(dataloder):
             path = dataloder.dataset.result_pkl_list[i]
@@ -671,8 +603,13 @@ def test_func(model, dataloder, save_path):
             result['pred_class_ids'] = data['pred_class_ids'][0].numpy()
             result['pred_bboxes'] = data['pred_bboxes'][0].numpy()
             result['pred_scores'] = data['pred_scores'][0].numpy()
+            
+            # LOO模式检查：是否有有效实例
+            has_valid = data.get('has_valid_instances', True)
+            if isinstance(has_valid, torch.Tensor):
+                has_valid = has_valid.item()
 
-            if 'rgb' in  data.keys():
+            if 'rgb' in data.keys() and has_valid:
 
                 inputs = {
                     'rgb': data['rgb'][0].cuda(),
@@ -718,12 +655,29 @@ def test_func(model, dataloder, save_path):
                 result['pred_RTs'] = np.zeros((ninstance, 4, 4))
                 result['pred_RTs'][:, :3, :3] = np.diag(np.ones(3))
                 result['pred_scales'] = np.ones((ninstance, 3))
+                
+                # LOO模式：跳过没有目标类别实例的图像
+                if not has_valid:
+                    skipped_count += 1
+                    t.set_description(
+                        "Test [{}/{}][skipped, total {}]: ".format(i+1, len(dataloder), skipped_count)
+                    )
+                    t.update(1)
+                    # 仍然保存结果文件（包含空预测），以便评估时正确统计
+                    with open(os.path.join(save_path, path.split('/')[-1]), 'wb') as f:
+                        cPickle.dump(result, f)
+                    continue
+                    
+                num_instance = ninstance
 
             t.set_description(
                 "Test [{}/{}][{}]: ".format(i+1, len(dataloder), num_instance)
             )
 
             t.update(1)
+    
+    if skipped_count > 0:
+        print(f"\n[LOO Mode] Skipped {skipped_count}/{len(dataloder)} images (no target category instances)")
 
 
 def draw_box_to_image(data, result,  data_name, img_id):

@@ -30,7 +30,7 @@ bn:
   decay_step: 4000
   bnm_clip: 0.01
 
-max_epoch : 300
+max_epoch : 200
 num_mini_batch_per_epoch: 200
 # 学习率调度参数
 warmup_epochs: 5  # Warmup的epoch数（从头训练建议10，微调建议1-5）
@@ -38,6 +38,20 @@ min_lr_ratio: 0.01  # 最小学习率比例（最小学习率 = base_lr * min_lr
 
 num_category: 6
 num_prior: 1024
+
+# Leave-One-Out (LOO) 开放词汇实验配置
+# 用于在 REAL275 上验证开放词汇/零样本泛化能力
+# 6个类别: bottle, bowl, camera, can, laptop, mug
+leave_one_out:
+  enable: False  # 是否启用 LOO 模式
+  # 留出的类别（训练时排除，测试时只测该类别）
+  # 可选值: bottle, bowl, camera, can, laptop, mug
+  # 也可以是列表如 [bottle, bowl] 来同时留出多个类别
+  held_out_category: mug
+  # LOO 模式说明：
+  # - 训练时：排除 held_out_category 指定的类别
+  # - 测试时：只测试 held_out_category 指定的类别
+  # 这样可以评估模型对未见类别的零样本泛化能力
 
 loss:
   gamma1: 1.0   # 旋转损失权重

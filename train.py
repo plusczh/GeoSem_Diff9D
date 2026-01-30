@@ -174,6 +174,15 @@ if __name__ == "__main__":
     data_dir = os.path.join(BASE_DIR, 'data')
     RealDataset = TrainingDataset
     SynDataset = TrainingDataset
+    
+    # 获取 LOO (Leave-One-Out) 配置
+    loo_cfg = cfg.get("leave_one_out", None)
+    exclude_categories = None
+    if loo_cfg is not None and loo_cfg.get("enable", False):
+        held_out = loo_cfg.get("held_out_category", None)
+        if held_out:
+            exclude_categories = held_out if isinstance(held_out, list) else [held_out]
+            logger.info(f"[LOO Mode] Training with categories excluded: {exclude_categories}")
 
     if "Camera" in data_mode:
         syn_dataset = SynDataset(
@@ -182,7 +191,8 @@ if __name__ == "__main__":
             use_fill_miss = cfg.train_dataloader.use_fill_miss,
             use_composed_img = cfg.train_dataloader.use_composed_img,
             per_obj=cfg.train_dataloader.per_obj,
-            text_cfg=text_condition_cfg)
+            text_cfg=text_condition_cfg,
+            exclude_categories=exclude_categories)
         syn_dataloader = torch.utils.data.DataLoader(
             syn_dataset,
             batch_size=cfg.train_dataloader.syn_bs,
@@ -204,7 +214,8 @@ if __name__ == "__main__":
             use_fill_miss = cfg.train_dataloader.use_fill_miss,
             use_composed_img = cfg.train_dataloader.use_composed_img,
             per_obj=cfg.train_dataloader.per_obj,
-            text_cfg=text_condition_cfg)
+            text_cfg=text_condition_cfg,
+            exclude_categories=exclude_categories)
         real_dataloader = torch.utils.data.DataLoader(
             real_dataset,
             batch_size=cfg.train_dataloader.real_bs,
@@ -225,7 +236,16 @@ if __name__ == "__main__":
     # [Validation] Add TestDataset for evaluation
     if True: # Always add eval dataloader for now
         from dataset import TestDataset
-        test_dataset = TestDataset(cfg.test, BASE_DIR, text_cfg=text_condition_cfg)
+        # LOO模式：测试时只测试留出的类别
+        test_categories = None
+        if loo_cfg is not None and loo_cfg.get("enable", False):
+            held_out = loo_cfg.get("held_out_category", None)
+            if held_out:
+                test_categories = held_out if isinstance(held_out, list) else [held_out]
+                logger.info(f"[LOO Mode] Validation will only test held-out categories: {test_categories}")
+        
+        test_dataset = TestDataset(cfg.test, BASE_DIR, text_cfg=text_condition_cfg,
+                                   test_categories=test_categories)
         eval_dataloader = torch.utils.data.DataLoader(
             test_dataset,
             batch_size=1,

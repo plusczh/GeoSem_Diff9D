@@ -20,6 +20,54 @@ from utils.text_prompt import create_prompt_bank, _cfg_get
 
 CANONICAL_CATEGORIES = ['bottle', 'bowl', 'camera', 'can', 'laptop', 'mug']
 
+# 类别名称到ID的映射 (1-indexed)
+CATEGORY_NAME_TO_ID = {'bottle': 1, 'bowl': 2, 'camera': 3, 'can': 4, 'laptop': 5, 'mug': 6}
+# ID到类别名称的映射 (1-indexed)
+ID_TO_CATEGORY_NAME = {1: 'bottle', 2: 'bowl', 3: 'camera', 4: 'can', 5: 'laptop', 6: 'mug'}
+
+
+def parse_category_filter(exclude_categories=None, include_categories=None):
+    """
+    解析类别过滤配置，返回有效的类别ID集合
+    
+    Args:
+        exclude_categories: 要排除的类别列表 (用于训练时的LOO)
+        include_categories: 要包含的类别列表 (用于测试时只测特定类别)
+        
+    Returns:
+        valid_cat_ids: 有效类别ID的集合 (1-indexed)，None表示不过滤
+    """
+    if exclude_categories and include_categories:
+        raise ValueError("不能同时指定 exclude_categories 和 include_categories")
+    
+    if exclude_categories:
+        # 排除指定类别
+        if isinstance(exclude_categories, str):
+            exclude_categories = [exclude_categories]
+        exclude_ids = set()
+        for cat in exclude_categories:
+            if cat in CATEGORY_NAME_TO_ID:
+                exclude_ids.add(CATEGORY_NAME_TO_ID[cat])
+            else:
+                print(f"[Warning] Unknown category to exclude: {cat}")
+        valid_cat_ids = set(CATEGORY_NAME_TO_ID.values()) - exclude_ids
+        return valid_cat_ids if valid_cat_ids else None
+    
+    if include_categories:
+        # 只包含指定类别
+        if isinstance(include_categories, str):
+            include_categories = [include_categories]
+        valid_cat_ids = set()
+        for cat in include_categories:
+            if cat in CATEGORY_NAME_TO_ID:
+                valid_cat_ids.add(CATEGORY_NAME_TO_ID[cat])
+            else:
+                print(f"[Warning] Unknown category to include: {cat}")
+        return valid_cat_ids if valid_cat_ids else None
+    
+    return None  # 不过滤
+
+
 DEPTH_SUFFIX_MAP = {
     "dinov2": "_dinov2_depth.npy",
     "dinov2_large": "_dinov2_large_depth.npy",
@@ -92,7 +140,22 @@ def _prepare_depth_array(depth):
 
 class TrainingDataset(Dataset):
     def __init__(self, config, data_dir, data_type='real', num_img_per_epoch=-1,
-                 use_fill_miss=True, use_composed_img=True, per_obj='', text_cfg=None):
+                 use_fill_miss=True, use_composed_img=True, per_obj='', text_cfg=None,
+                 exclude_categories=None):
+        """
+        训练数据集
+        
+        Args:
+            config: 训练配置
+            data_dir: 数据目录
+            data_type: 数据类型 ('syn' 或 'real_withLabel')
+            num_img_per_epoch: 每个epoch的图像数量
+            use_fill_miss: 是否填充缺失深度
+            use_composed_img: 是否使用合成图像
+            per_obj: 按单个物体过滤 (旧方式，保持兼容)
+            text_cfg: 文本条件配置
+            exclude_categories: 要排除的类别列表 (用于LOO训练)，如 ['mug'] 或 'mug'
+        """
         self.config = config
         self.data_dir = data_dir
         self.data_type = data_type
@@ -105,6 +168,13 @@ class TrainingDataset(Dataset):
         self.img_size = self.config.img_size
         self.sample_num = self.config.sample_num
         self.depth_type = self.config.get("depth_type", "dinov2")
+        
+        # LOO类别过滤
+        self.exclude_categories = exclude_categories
+        self.valid_cat_ids = parse_category_filter(exclude_categories=exclude_categories)
+        if self.valid_cat_ids is not None:
+            print(f"[TrainingDataset] LOO mode: excluding {exclude_categories}, "
+                  f"training on categories: {[ID_TO_CATEGORY_NAME[i] for i in sorted(self.valid_cat_ids)]}")
 
         if data_type == 'syn':
             img_path = 'CAMERA/train_list.txt'
@@ -120,7 +190,7 @@ class TrainingDataset(Dataset):
         img_list = [os.path.join(img_path.split('/')[0], line.rstrip('\n'))
                         for line in open(os.path.join(self.data_dir, img_path))]
         self.cat_names = list(CANONICAL_CATEGORIES)
-        self.cat_name2id = {'bottle': 1, 'bowl': 2, 'camera': 3, 'can': 4, 'laptop': 5, 'mug': 6}
+        self.cat_name2id = CATEGORY_NAME_TO_ID.copy()
         self.id2cat_name_CAMERA = {'1': '02876657',
                                    '2': '02880940',
                                    '3': '02942699',
@@ -281,7 +351,16 @@ class TrainingDataset(Dataset):
         if self.per_obj != '':
             idx = gts['class_ids'].index(self.per_obj_id)
         else:
-            idx = np.random.randint(0, num_instance)
+            # LOO过滤：只选择有效类别的实例
+            if self.valid_cat_ids is not None:
+                valid_indices = [i for i, cid in enumerate(gts['class_ids']) if cid in self.valid_cat_ids]
+                if len(valid_indices) == 0:
+                    # 该图像没有有效类别的实例，随机选择另一张图像
+                    index = np.random.randint(self.__len__())
+                    return self.__getitem__(index)
+                idx = valid_indices[np.random.randint(0, len(valid_indices))]
+            else:
+                idx = np.random.randint(0, num_instance)
         cat_id = gts['class_ids'][idx] - 1 # convert to 0-indexed
         rmin, rmax, cmin, cmax = get_bbox(gts['bboxes'][idx])
         mask = np.equal(mask, gts['instance_ids'][idx])             
@@ -405,7 +484,7 @@ class TrainingDataset(Dataset):
 
 
 class TestDataset():
-    def __init__(self, config, data_dir, text_cfg=None, visual_constraint_cfg=None):
+    def __init__(self, config, data_dir, text_cfg=None, visual_constraint_cfg=None, test_categories=None):
         """
         测试数据集
         
@@ -417,6 +496,9 @@ class TestDataset():
                 - None: 不启用视觉受限测试
                 - str: 预设场景名称 ('low_light_mild', 'occlusion_moderate' 等)
                 - dict: 完整配置字典，包含 'low_light' 和/或 'occlusion' 配置
+            test_categories: 只测试的类别列表 (用于LOO测试)，如 ['mug'] 或 'mug'
+                - None: 测试所有类别
+                - list/str: 只测试指定类别 (通常是训练时排除的类别)
         """
         self.data_dir = data_dir
         model_path = 'obj_models/real_test.pkl'
@@ -424,6 +506,12 @@ class TestDataset():
         self.img_size = config.img_size
         self.sample_num = config.sample_num
         self.intrinsics = [591.0125, 590.16775, 322.525, 244.11084]
+        
+        # LOO类别过滤
+        self.test_categories = test_categories
+        self.valid_cat_ids = parse_category_filter(include_categories=test_categories)
+        if self.valid_cat_ids is not None:
+            print(f"[TestDataset] LOO mode: only testing categories: {[ID_TO_CATEGORY_NAME[i] for i in sorted(self.valid_cat_ids)]}")
 
         result_pkl_list = glob.glob(os.path.join(self.data_dir, 'data', 'segmentation_results', 'test_trainedwithMask', 'results_*.pkl'))
         # result_pkl_list = glob.glob(os.path.join(self.data_dir, 'data', 'mrcnn_results', 'real_test', 'results_*.pkl'))
@@ -563,6 +651,11 @@ class TestDataset():
         flag_instance = torch.zeros(num_instance) == 1
 
         for j in range(num_instance):
+            # LOO过滤：只测试指定类别
+            pred_cat_id = pred_data['pred_class_ids'][j]  # 1-indexed
+            if self.valid_cat_ids is not None and pred_cat_id not in self.valid_cat_ids:
+                continue  # 跳过不在测试类别中的实例
+            
             inst_mask = 255 * pred_mask[:, :, j].astype('uint8')
             rmin, rmax, cmin, cmax = get_bbox(pred_data['pred_bboxes'][j])
             mask = inst_mask > 0
@@ -621,8 +714,7 @@ class TestDataset():
                 flag_instance[j] = 1
 
         ret_dict = {}
-        ret_dict['pts'] = torch.stack(all_pts) # N*3
-        ret_dict['rgb'] = torch.stack(all_rgb)
+        
         # 保存原始图像（用于可视化对比）
         ori_img = cv2.imread(image_path + '_color.png')[:, :, :3]
         ret_dict['ori_img'] = torch.tensor(ori_img)
@@ -632,6 +724,26 @@ class TestDataset():
             augmented_img = self.test_augmentation(ori_img[:, :, ::-1].copy())[:, :, ::-1].copy()
             ret_dict['augmented_img'] = torch.tensor(augmented_img)
             ret_dict['visual_constraint_scenario'] = self.visual_constraint_scenario
+        
+        # LOO模式下，可能该图像没有目标类别的实例
+        ret_dict['gt_class_ids'] = torch.tensor(data['gt_class_ids'])
+        ret_dict['gt_bboxes'] = torch.tensor(data['gt_bboxes'])
+        ret_dict['gt_RTs'] = torch.tensor(data['gt_RTs'])
+        ret_dict['gt_scales'] = torch.tensor(data['gt_scales'])
+        ret_dict['gt_handle_visibility'] = torch.tensor(data['gt_handle_visibility'])
+        ret_dict['index'] = torch.IntTensor([index])
+        
+        if len(all_pts) == 0:
+            # 该图像没有目标类别的实例，返回空标记
+            ret_dict['has_valid_instances'] = False
+            ret_dict['pred_class_ids'] = torch.tensor(pred_data['pred_class_ids'])[flag_instance==1]
+            ret_dict['pred_bboxes'] = torch.tensor(pred_data['pred_bboxes'])[flag_instance==1]
+            ret_dict['pred_scores'] = torch.tensor(pred_data['pred_scores'])[flag_instance==1]
+            return ret_dict
+        
+        ret_dict['has_valid_instances'] = True
+        ret_dict['pts'] = torch.stack(all_pts) # N*3
+        ret_dict['rgb'] = torch.stack(all_rgb)
         ret_dict['nocs'] = torch.stack(all_nocs)
         ret_dict['choose'] = torch.stack(all_choose)
         ret_dict['model'] = torch.stack(all_models)
@@ -639,16 +751,9 @@ class TestDataset():
         if self.text_prompt_bank is not None and len(all_text_embs) > 0:
             ret_dict['text_emb'] = torch.stack([emb.float() for emb in all_text_embs])
 
-        ret_dict['gt_class_ids'] = torch.tensor(data['gt_class_ids'])
-        ret_dict['gt_bboxes'] = torch.tensor(data['gt_bboxes'])
-        ret_dict['gt_RTs'] = torch.tensor(data['gt_RTs'])
-        ret_dict['gt_scales'] = torch.tensor(data['gt_scales'])
-        ret_dict['gt_handle_visibility'] = torch.tensor(data['gt_handle_visibility'])
-
         ret_dict['pred_class_ids'] = torch.tensor(pred_data['pred_class_ids'])[flag_instance==1]
         ret_dict['pred_bboxes'] = torch.tensor(pred_data['pred_bboxes'])[flag_instance==1]
         ret_dict['pred_scores'] = torch.tensor(pred_data['pred_scores'])[flag_instance==1]
-        ret_dict['index'] = torch.IntTensor([index])
         return ret_dict
 
 
