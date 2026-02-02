@@ -1,0 +1,87 @@
+model_arch: diffusion
+freeze_world_enhancer: False
+data_mode: Camera+Real  # 使用 Camera + Real 数据训练
+
+optimizer:
+  name : Adam
+  lr   : 0.0001  # 降低初始学习率，从0.0003降到0.0001
+  betas: [0.9, 0.999]  # 使用标准的beta值
+  eps  : 0.00000001
+  weight_decay: 0.0001  # 添加权重衰减防止过拟合
+
+lr_scheduler:                 # ！！未使用
+  name: StepLR
+  step_size: 100  # 改为每100个epoch衰减一次（原来是1）
+  gamma: 0.8      # 改为0.8，衰减更温和（原来是0.5）
+
+bn:
+  bn_momentum: 0.9
+  bn_decay: 0.5
+  decay_step: 20000  # 增大decay_step（原来是4000）
+  bnm_clip: 0.01
+
+max_epoch : 300
+num_mini_batch_per_epoch: 200  # 增加到2000（原来是200），每个epoch训练更充分
+
+num_category: 6
+num_prior: 1024
+
+loss:
+  gamma1: 1.0   # 旋转损失权重
+  gamma2: 1.0  # 平移损失权重（关键：增加平移权重）
+  gamma3: 1.0   # 尺度损失权重
+
+train_dataset:
+  img_size: 192
+  sample_num: 1024
+  shift_range: 0.01
+  use_shape_aug: True
+  aug_bb_pro: 0.3
+  aug_rt_pro: 0.3
+  aug_bc_pro: 0.0
+  aug_pc_pro: 0.0
+  aug_pc_r: 0.002 # change 2mm on pc
+  aug_nl_pro: 0.0
+  depth_type: dinov2  # 明确指定使用dinov2深度
+
+train_dataloader:
+  syn_bs: 24
+  real_bs: 24
+  num_workers: 16
+  shuffle: True
+  drop_last: True
+  pin_memory: True
+  use_fill_miss: True
+  use_composed_img: False  # Real数据不使用composed depth
+  per_obj: ''
+
+test:
+  img_size: 192
+  sample_num: 1024
+  test_path: 
+  
+rd_seed: 1
+
+per_val: 20  # 每10个epoch评估一次（原来是50）
+per_write: 50  # 每50个iteration打印一次
+
+# 不使用预训练，从头开始训练
+# 预训练模型配置（用于微调）
+pretrain:
+  use_pretrain: True  # 是否使用预训练模型
+  checkpoint_path: "log1/rgb_diffusion_pose/epoch_210.pth"  # 预训练模型路径
+  resume_training: False  # True: 继续训练（继承epoch号）; False: 重新开始（从epoch 1开始）
+  strict_load: False  # True: 严格匹配所有参数; False: 允许部分参数不匹配（推荐用于微调）
+
+
+text_condition:
+  enable: False
+  clip_model: ViT-H-14
+  pretrained: laion2b_s32b_b79k
+  embedding_dim: 1024
+  prompt_language: en
+  prompt_overrides: ""
+  default_prompt: "an unknown tabletop object"
+  dropout_prob: 0.1
+  device: cuda
+

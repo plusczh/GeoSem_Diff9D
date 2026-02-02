@@ -280,7 +280,7 @@ def main():
     df = pd.DataFrame(all_data)
     
     # 只保留关键指标
-    key_metrics = ['3D IoU at 50', '3D IoU at 75', '10 degree, 10cm', '10 degree', '10 cm']
+    key_metrics = ['3D IoU at 50', '3D IoU at 75', '10 cm', '10 degree', '10 degree, 10cm']
     
     # 调整列顺序
     overall_cols = ['Model'] + key_metrics
