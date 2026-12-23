@@ -3,3 +3,6 @@ log1/
 *.pyc
 third_party/
 weights/
+checkpoints/
+*.pth
+*.safetensors
