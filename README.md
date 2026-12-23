@@ -9,10 +9,6 @@ PyTorch implementation of **Open-Vocabulary Monocular 9D Pose Estimation via Geo
 - 引入 **CLIP 文本特征** 作为语义锚点，通过交叉注意力注入视觉与几何双分支
 - 支持 Leave-One-Out 开放词汇实验与暗光 / 遮挡鲁棒性测试
 
-<p align="center">
-<img src="image/Fig0.png" alt="intro" width="100%"/>
-</p>
-
 下面按 **环境 → 权重 → 数据 → 预处理 → 训练 → 测试** 的顺序说明复现步骤。原版 MonoDiff9D 的基线复现同样适用，只需使用对应的配置文件。
 
 ---
