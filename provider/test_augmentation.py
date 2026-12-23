@@ -281,8 +281,8 @@ def create_test_augmentation(config: Optional[Dict[str, Any]] = None,
         'low_light_severe': {
             'low_light': {
                 'enable': True,
-                'brightness_factor': 0.1,
-                'gamma': 2.5,
+                'brightness_factor': 0.1,   # 10%亮度，极弱光源环境
+                'gamma': 1.0,               # 不额外gamma校正，保持真实10%亮度
                 'noise_level': 0.03
             }
         },
@@ -335,8 +335,8 @@ def create_test_augmentation(config: Optional[Dict[str, Any]] = None,
         'combined_severe': {
             'low_light': {
                 'enable': True,
-                'brightness_factor': 0.1,
-                'gamma': 2.5,
+                'brightness_factor': 0.1,   # 与low_light_severe保持一致
+                'gamma': 1.0,
                 'noise_level': 0.03
             },
             'occlusion': {
